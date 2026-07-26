@@ -1,0 +1,89 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --canvas: 247 246 243;
+  --surface: 255 255 255;
+  --elevated: 255 255 255;
+  --border: 229 226 218;
+  --ink: 22 22 26;
+  --muted: 107 111 118;
+  --faint: 154 156 163;
+
+  --amber: 185 122 29;
+  --amber-soft: 251 235 210;
+  --teal: 18 136 120;
+  --teal-soft: 220 243 239;
+  --rose: 194 63 92;
+  --rose-soft: 248 222 227;
+}
+
+.dark {
+  --canvas: 11 13 18;
+  --surface: 20 23 31;
+  --elevated: 27 31 42;
+  --border: 36 41 54;
+  --ink: 232 234 240;
+  --muted: 139 146 166;
+  --faint: 91 96 114;
+
+  --amber: 232 163 61;
+  --amber-soft: 58 44 22;
+  --teal: 63 216 199;
+  --teal-soft: 22 53 48;
+  --rose: 224 96 122;
+  --rose-soft: 58 30 38;
+}
+
+* {
+  border-color: rgb(var(--border));
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: rgb(var(--canvas));
+  color: rgb(var(--ink));
+  font-feature-settings: 'cv11', 'ss01';
+}
+
+::selection {
+  background-color: rgb(var(--amber) / 0.25);
+}
+
+/* thin, quiet scrollbars instead of the default chrome */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background-color: rgb(var(--border));
+  border-radius: 999px;
+  border: 2px solid rgb(var(--canvas));
+}
+
+/* visible keyboard focus everywhere, no exceptions */
+:focus-visible {
+  outline: 2px solid rgb(var(--amber));
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
