@@ -8,7 +8,11 @@
     "build": "echo \"No build step required\"",
     "start": "tsx src/index.js",
     "test": "jest",
-    "lint": "eslint src"
+    "lint": "eslint src",
+    "seed": "tsx scripts/seed.js",
+    "test:models": "tsx scripts/testModels.js",
+    "test:tools": "tsx scripts/testTools.js",
+    "test:agent": "tsx scripts/toyAgent.js"
   },
   "dependencies": {
     "@google/genai": "^2.12.0",

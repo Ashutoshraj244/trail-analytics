@@ -1,42 +1,45 @@
-import mongoose from 'mongoose';
-import dotenv from 'dotenv';
-import path from 'path';
-import { User } from '../src/models/User.model';
-import { Session } from '../src/models/Session.model';
-import { Event } from '../src/models/Event.model';
+"use strict";
 
-dotenv.config({ path: path.join(__dirname, '../.env') });
-
+var _mongoose = _interopRequireDefault(require("mongoose"));
+var _dotenv = _interopRequireDefault(require("dotenv"));
+var _path = _interopRequireDefault(require("path"));
+var _User = require("../src/models/User.model");
+var _Session = require("../src/models/Session.model");
+var _Event = require("../src/models/Event.model");
+function _interopRequireDefault(e) { return e && e.__esModule ? e : { default: e }; }
+_dotenv.default.config({
+  path: _path.default.join(__dirname, '../.env')
+});
 const PROJECT_ID = 'demo-project';
-
 const browsers = ['Chrome', 'Safari', 'Firefox', 'Edge'];
 const os = ['Windows', 'macOS', 'iOS', 'Android'];
 const devices = ['desktop', 'mobile', 'tablet'];
 const pages = ['/', '/pricing', '/about', '/checkout', '/blog'];
 const eventTypes = ['page_view', 'click', 'scroll_depth', 'performance', 'rage_click', 'dead_click'];
-
-const randomItem = (arr: any[]) => arr[Math.floor(Math.random() * arr.length)];
-const randomInt = (min: number, max: number) => Math.floor(Math.random() * (max - min + 1)) + min;
+const randomItem = arr => arr[Math.floor(Math.random() * arr.length)];
+const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 const uuid = () => Math.random().toString(36).substring(2) + Date.now().toString(36);
-
 const generateDummyData = async () => {
   if (!process.env.MONGO_URI) {
     console.error('Missing MONGO_URI');
     process.exit(1);
   }
-
-  await mongoose.connect(process.env.MONGO_URI);
+  await _mongoose.default.connect(process.env.MONGO_URI);
   console.log('Connected to DB');
 
   // Clear existing
-  await User.deleteMany({ projectId: PROJECT_ID });
-  await Session.deleteMany({ projectId: PROJECT_ID });
-  await Event.deleteMany({ projectId: PROJECT_ID });
+  await _User.User.deleteMany({
+    projectId: PROJECT_ID
+  });
+  await _Session.Session.deleteMany({
+    projectId: PROJECT_ID
+  });
+  await _Event.Event.deleteMany({
+    projectId: PROJECT_ID
+  });
   console.log('Cleared existing data');
-
   const now = Date.now();
   const thirtyDaysAgo = now - 30 * 24 * 60 * 60 * 1000;
-
   const users = [];
   for (let i = 0; i < 50; i++) {
     users.push({
@@ -49,23 +52,19 @@ const generateDummyData = async () => {
       device: randomItem(devices),
       screenSize: '1920x1080',
       totalSessions: randomInt(1, 10),
-      isReturning: Math.random() > 0.5,
+      isReturning: Math.random() > 0.5
     });
   }
-
-  await User.insertMany(users);
+  await _User.User.insertMany(users);
   console.log('Inserted Users');
-
   const sessions = [];
   const events = [];
-
   for (const user of users) {
     for (let i = 0; i < user.totalSessions; i++) {
       const startTime = new Date(randomInt(user.firstSeen.getTime(), now));
       const endTime = new Date(startTime.getTime() + randomInt(60000, 1800000)); // 1-30 mins
       const sessionId = uuid();
       const pageViewsCount = randomInt(1, 5);
-
       sessions.push({
         sessionId,
         projectId: PROJECT_ID,
@@ -80,7 +79,7 @@ const generateDummyData = async () => {
         browser: user.browser,
         os: user.os,
         device: user.device,
-        isActive: false,
+        isActive: false
       });
 
       // Generate some events
@@ -95,7 +94,7 @@ const generateDummyData = async () => {
           userId: user.userId,
           eventType: 'page_view',
           pageUrl: page,
-          timestamp: new Date(currentEventTime),
+          timestamp: new Date(currentEventTime)
         });
 
         // clicks
@@ -110,21 +109,21 @@ const generateDummyData = async () => {
             eventType: 'click',
             pageUrl: page,
             timestamp: new Date(currentEventTime),
-            metadata: { x: randomInt(100, 1000), y: randomInt(100, 800), viewportWidth: 1200 },
+            metadata: {
+              x: randomInt(100, 1000),
+              y: randomInt(100, 800),
+              viewportWidth: 1200
+            }
           });
         }
       }
     }
   }
-
-  await Session.insertMany(sessions);
+  await _Session.Session.insertMany(sessions);
   console.log('Inserted Sessions');
-
-  await Event.insertMany(events);
+  await _Event.Event.insertMany(events);
   console.log('Inserted Events');
-
-  await mongoose.disconnect();
+  await _mongoose.default.disconnect();
   console.log('Done');
 };
-
 generateDummyData().catch(console.error);
