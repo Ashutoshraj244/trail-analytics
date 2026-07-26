@@ -18,6 +18,11 @@ breakdown of activity by event type.
 
 ![Overview](assets/screenshots/overview.png)
 
+### Heatmaps
+Visualizes where users are clicking on your pages, normalized across screen sizes. Includes both dot and density (glow) modes.
+
+![Heatmaps](assets/screenshots/heatmap.png)
+
 ### Funnels
 Build custom multi-step funnels (e.g. homepage → pricing → checkout) and
 visualize per-step drop-off — this is the underlying data the Agentic Insights
