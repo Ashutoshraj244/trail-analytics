@@ -39,7 +39,7 @@ export function HeatmapCanvas({
           opacity: opacity / 100,
           background: mode === 'dots' ? `rgb(var(--amber) / ${0.35 + intensity * 0.5})` : `radial-gradient(circle, rgb(var(--amber) / ${0.5 * intensity}) 0%, rgb(var(--rose) / ${0.25 * intensity}) 45%, transparent 75%)`,
           filter: mode === 'density' ? 'blur(2px)' : undefined,
-          mixBlendMode: mode === 'density' ? 'screen' : undefined
+          mixBlendMode: mode === 'density' ? 'var(--heatmap-blend)' : undefined
         }} />;
       })}
       </div>
