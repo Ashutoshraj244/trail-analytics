@@ -17,6 +17,8 @@
   --teal-soft: 220 243 239;
   --rose: 194 63 92;
   --rose-soft: 248 222 227;
+
+  --heatmap-blend: multiply;
 }
 
 .dark {
@@ -34,6 +36,8 @@
   --teal-soft: 22 53 48;
   --rose: 224 96 122;
   --rose-soft: 58 30 38;
+
+  --heatmap-blend: screen;
 }
 
 * {
