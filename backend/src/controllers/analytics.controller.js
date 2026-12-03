@@ -1,12 +1,11 @@
 import { asyncHandler } from '../utils/asyncHandler';
 import { analyticsService } from '../services/analytics.service';
-import { ApiError } from '../utils/ApiError';
 export const getOverview = asyncHandler(async (req, res) => {
   const {
     projectId,
     days
   } = req.query;
-  const [overview, dailySessions, dailyPageViews, eventDistribution] = await Promise.all([analyticsService.overview(projectId, Number(days) || 7), analyticsService.dailySessions(projectId, Number(days) || 7), analyticsService.dailyPageViews(projectId, Number(days) || 7), analyticsService.eventDistribution(projectId, Number(days) || 7)]);
+  const [overview, dailySessions, dailyPageViews, eventDistribution] = await Promise.all([analyticsService.overview(projectId, days), analyticsService.dailySessions(projectId, days), analyticsService.dailyPageViews(projectId, days), analyticsService.eventDistribution(projectId, days)]);
   res.json({
     success: true,
     overview,
@@ -20,7 +19,7 @@ export const getPageAnalytics = asyncHandler(async (req, res) => {
     projectId,
     days
   } = req.query;
-  const pages = await analyticsService.pages(projectId, Number(days) || 7);
+  const pages = await analyticsService.pages(projectId, days);
   res.json({
     success: true,
     pages
@@ -31,23 +30,15 @@ export const getEventDistribution = asyncHandler(async (req, res) => {
     projectId,
     days
   } = req.query;
-  const events = await analyticsService.eventDistribution(projectId, Number(days) || 7);
+  const events = await analyticsService.eventDistribution(projectId, days);
   res.json({
     success: true,
     events
   });
 });
 export const getFunnel = asyncHandler(async (req, res) => {
-  const {
-    projectId,
-    days
-  } = req.query;
-  const stepsRaw = req.query.steps;
-  if (!stepsRaw || typeof stepsRaw !== 'string') {
-    throw new ApiError(400, 'Provide ?steps=/a,/b,/c (comma separated page URLs, in order)');
-  }
-  const steps = stepsRaw.split(',').map(s => s.trim()).filter(Boolean);
-  const funnel = await analyticsService.funnel(projectId, steps, Number(days) || 30);
+  const { projectId, steps, days } = req.query;
+  const funnel = await analyticsService.funnel(projectId, steps, days);
   res.json({
     success: true,
     funnel

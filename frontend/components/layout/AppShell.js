@@ -1,3 +1,4 @@
+import { DashboardGate } from './DashboardGate';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 import { Github, Linkedin } from 'lucide-react';
@@ -9,7 +10,7 @@ export function AppShell({
       <div className="flex min-h-screen flex-1 flex-col">
         <Topbar />
         <main className="flex-1 px-5 py-6 md:px-8 md:py-8">
-          <div className="mx-auto w-full max-w-6xl animate-fade-in">{children}</div>
+          <div className="mx-auto w-full max-w-6xl animate-fade-in"><DashboardGate>{children}</DashboardGate></div>
         </main>
       </div>
       <div className="fixed bottom-6 right-6 flex items-center gap-3 z-50">

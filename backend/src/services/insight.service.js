@@ -1,40 +1,20 @@
 import { insightRepository } from '../repositories/insight.repository';
-import { runAgentLoop } from './llmClient';
-const COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes
+import { assertInsightConfigured, runAgentLoop } from './llmClient';
+import { ApiError } from '../utils/ApiError';
+
+const COOLDOWN_MS = 5 * 60_000;
 
 export const insightService = {
   async analyzeProject(projectId) {
-    // 1. Cooldown Check
-    const latestInsight = await insightRepository.getLatestInsightForProject(projectId);
-    if (latestInsight) {
-      const timeSinceLastRun = Date.now() - latestInsight.createdAt.getTime();
-      if (timeSinceLastRun < COOLDOWN_MS) {
-        throw new Error('COOLDOWN_ACTIVE');
-      }
+    assertInsightConfigured();
+    const retryAfter = await insightRepository.reserveRun(projectId, COOLDOWN_MS);
+    if (retryAfter) {
+      const error = new ApiError(429, 'Analysis cooldown is active');
+      error.retryAfter = retryAfter;
+      throw error;
     }
-
-    // 2. Run the Agentic Loop
     const result = await runAgentLoop(projectId);
-
-    // 3. Persist the result (unless it's a rate limit fallback)
-    if (result.isFallback) {
-      return {
-        projectId,
-        finding: result.finding,
-        evidence: result.evidence,
-        suggestedAction: result.suggestedAction,
-        toolsUsed: result.toolsUsed || [],
-        createdAt: new Date()
-      };
-    }
-    const savedInsight = await insightRepository.saveInsight({
-      projectId,
-      finding: result.finding,
-      evidence: result.evidence,
-      suggestedAction: result.suggestedAction,
-      toolsUsed: result.toolsUsed || []
-    });
-    return savedInsight;
+    return insightRepository.saveInsight({ ...result, projectId });
   },
   async getInsights(projectId) {
     return insightRepository.getInsightsForProject(projectId);

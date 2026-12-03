@@ -17,6 +17,7 @@ const UserSchema = new Schema({
     type: Date,
     required: true
   },
+  deviceObservedAt: { type: Map, of: Date, select: false },
   browser: String,
   os: String,
   device: String,

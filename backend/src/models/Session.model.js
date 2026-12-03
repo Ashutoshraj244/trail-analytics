@@ -2,8 +2,7 @@ import { Schema, model } from 'mongoose';
 const SessionSchema = new Schema({
   sessionId: {
     type: String,
-    required: true,
-    unique: true
+    required: true
   },
   projectId: {
     type: String,
@@ -34,6 +33,8 @@ const SessionSchema = new Schema({
   },
   entryPage: String,
   exitPage: String,
+  exitPageAt: Date,
+  sessionStartAt: Date,
   browser: String,
   os: String,
   device: String,
@@ -52,12 +53,15 @@ const SessionSchema = new Schema({
 }, {
   timestamps: true
 });
+SessionSchema.index({ projectId: 1, userId: 1, startTime: 1 });
+SessionSchema.index({ projectId: 1, sessionId: 1 }, { unique: true });
 SessionSchema.index({
   projectId: 1,
   startTime: -1
 });
 SessionSchema.index({
   projectId: 1,
-  isActive: 1
+  isActive: 1,
+  endTime: -1
 });
 export const Session = model('Session', SessionSchema);

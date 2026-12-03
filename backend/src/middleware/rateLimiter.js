@@ -1,24 +1,17 @@
 import rateLimit from 'express-rate-limit';
-import { env } from '../config/env';
-export const apiRateLimiter = rateLimit({
-  windowMs: env.rateLimitWindowMs,
-  max: env.rateLimitMax,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many requests, slow down a little.'
-  }
-});
 
-// Ingestion gets a more generous ceiling since one page load can fire a batch of events.
-export const ingestRateLimiter = rateLimit({
-  windowMs: env.rateLimitWindowMs,
-  max: env.rateLimitMax * 4,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many events, slow down a little.'
+export function createRateLimiters({ windowMs, max }) {
+  function limiter(limit, message) {
+    return rateLimit({
+      windowMs,
+      limit,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: { success: false, message }
+    });
   }
-});
+  return {
+    dashboard: limiter(max, 'Too many requests, slow down a little.'),
+    ingest: limiter(max * 4, 'Too many events, slow down a little.')
+  };
+}

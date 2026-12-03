@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import { getOverview, getPageAnalytics, getEventDistribution, getFunnel, getRetention } from '../controllers/analytics.controller';
 import { validateQuery } from '../middleware/validateRequest';
-import { projectRangeSchema } from '../validators/common.validator';
+import { funnelQuerySchema, projectQuerySchema, projectRangeSchema } from '../validators/common.validator';
 const router = Router();
 router.get('/overview', validateQuery(projectRangeSchema), getOverview);
 router.get('/pages', validateQuery(projectRangeSchema), getPageAnalytics);
 router.get('/events', validateQuery(projectRangeSchema), getEventDistribution);
-router.get('/funnel', getFunnel);
-router.get('/retention', getRetention);
+router.get('/funnel', validateQuery(funnelQuerySchema), getFunnel);
+router.get('/retention', validateQuery(projectQuerySchema), getRetention);
 export default router;

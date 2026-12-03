@@ -15,12 +15,13 @@ async function bootstrap() {
       credentials: true
     }
   });
-  registerLiveVisitors(io);
+  const stopLiveVisitors = registerLiveVisitors(io);
+  server.once('close', stopLiveVisitors);
   server.listen(env.port, () => {
     logger.info(`Trail API listening on http://localhost:${env.port}`);
   });
 }
 bootstrap().catch(err => {
-  logger.error('Failed to start server', err);
+  logger.error('Failed to start server', { name: err.name, message: err.message });
   process.exit(1);
 });

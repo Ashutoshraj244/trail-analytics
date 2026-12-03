@@ -8,14 +8,14 @@ import { useSessions } from '@/hooks/useSessions';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
-import { Button } from '@/components/ui/Button';
+import { QueryError } from '@/components/ui/QueryError';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Pagination } from '@/components/ui/Pagination';
 import { DeviceBadge } from '@/components/dashboard/DeviceBadge';
 import { Badge } from '@/components/ui/Badge';
 import { formatDateTime, formatDuration, truncateUrl } from '@/lib/utils';
-import { endpoints } from '@/services/api';
+import { ExportButton } from '@/components/dashboard/ExportButton';
 const SORTS = [{
   value: '-startTime',
   label: 'Most recent'
@@ -52,7 +52,7 @@ export default function SessionsPage() {
   useEffect(() => setPage(1), [sort, device, browser, projectId]);
   const {
     data,
-    isLoading
+    isLoading, isError, refetch
   } = useSessions(projectId, page, 20, sort, search, device, browser);
   return <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -78,16 +78,14 @@ export default function SessionsPage() {
                 {s.label}
               </option>)}
           </Select>
-          <a href={endpoints.exportUrl(projectId, 'sessions', 'csv')} target="_blank" rel="noreferrer">
-            <Button variant="outline" size="md">
+          <ExportButton projectId={projectId} type="sessions" format="csv">
               <Download size={14} /> Export
-            </Button>
-          </a>
+            </ExportButton>
         </div>
       </div>
 
       <Card className="overflow-hidden">
-        {isLoading ? <div className="space-y-2 p-5">
+        {isError ? <QueryError title="Could not load sessions" retry={refetch} /> : isLoading ? <div className="space-y-2 p-5">
             {Array.from({
           length: 8
         }).map((_, i) => <Skeleton key={i} className="h-10" />)}
@@ -106,7 +104,7 @@ export default function SessionsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.items.map(s => <tr key={s.sessionId} onClick={() => router.push(`/sessions/${s.sessionId}`)} className="cursor-pointer border-b border-border/60 transition-colors last:border-0 hover:bg-elevated">
+                  {data.items.map(s => <tr key={s.sessionId} onClick={() => router.push(`/sessions/${encodeURIComponent(s.sessionId)}`)} className="cursor-pointer border-b border-border/60 transition-colors last:border-0 hover:bg-elevated">
                       <td className="px-5 py-3 font-mono text-xs text-ink">{s.sessionId.slice(0, 8)}…</td>
                       <td className="px-5 py-3 text-xs text-muted">{truncateUrl(s.entryPage || '—', 28)}</td>
                       <td className="px-5 py-3">

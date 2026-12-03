@@ -106,59 +106,50 @@ export const analyticsService = {
   async eventDistribution(projectId, days) {
     return eventRepository.eventTypeDistribution(projectId, sinceDate(days));
   },
-  async pages(projectId, days) {
-    const since = sinceDate(days);
-    const [stats, avgTimes] = await Promise.all([eventRepository.pageStats(projectId, since), eventRepository.avgTimeOnPage(projectId, since)]);
-    const avgByPage = new Map(avgTimes.map(a => [a.pageUrl, a.avgSeconds]));
-    return stats.map(s => ({
-      ...s,
-      avgTimeOnPageSeconds: Math.round(avgByPage.get(s.pageUrl) ?? 0)
+  async pages(projectId, days, options, limit) {
+    const stats = await eventRepository.pageStats(projectId, sinceDate(days), options, limit);
+    return stats.map(({ avgSeconds, ...row }) => ({
+      ...row, avgTimeOnPageSeconds: Math.round(avgSeconds ?? 0)
     }));
   },
-  async funnel(projectId, steps, days) {
-    const counts = await eventRepository.funnelCounts(projectId, steps, sinceDate(days));
+  async funnel(projectId, steps, days, options) {
+    const counts = await eventRepository.funnelCounts(projectId, steps, sinceDate(days), options);
     const first = counts[0]?.sessions || 0;
     return counts.map((c, i) => ({
       step: c.step,
       sessions: c.sessions,
       conversionFromStart: first > 0 ? Number((c.sessions / first * 100).toFixed(1)) : 0,
-      dropOffFromPrevious: i === 0 ? 0 : Number((100 - c.sessions / (counts[i - 1].sessions || 1) * 100).toFixed(1))
+      dropOffFromPrevious: i === 0 || counts[i - 1].sessions === 0
+        ? 0 : Number((100 - c.sessions / counts[i - 1].sessions * 100).toFixed(1))
     }));
   },
-  async retention(projectId) {
-    const users = await User.find({
-      projectId
-    }, {
-      userId: 1,
-      firstSeen: 1
-    }).lean();
-    const sessions = await Session.find({
-      projectId
-    }, {
-      userId: 1,
-      startTime: 1
-    }).lean();
-    const offsetsByUser = new Map();
-    const firstSeenByUser = new Map();
-    for (const u of users) firstSeenByUser.set(u.userId, new Date(u.firstSeen).getTime());
-    for (const s of sessions) {
-      const first = firstSeenByUser.get(s.userId);
-      if (first === undefined) continue;
-      const dayOffset = Math.floor((new Date(s.startTime).getTime() - first) / 86_400_000);
-      if (!offsetsByUser.has(s.userId)) offsetsByUser.set(s.userId, new Set());
-      offsetsByUser.get(s.userId).add(dayOffset);
-    }
-    const now = Date.now();
-    const milestone = targetDay => {
-      const eligible = users.filter(u => now - new Date(u.firstSeen).getTime() >= targetDay * 86_400_000);
-      const retained = eligible.filter(u => offsetsByUser.get(u.userId)?.has(targetDay));
-      return {
-        day: targetDay,
-        eligibleUsers: eligible.length,
-        retainedUsers: retained.length,
-        retentionRate: eligible.length > 0 ? Number((retained.length / eligible.length * 100).toFixed(1)) : 0
-      };
-    };
-    return [milestone(1), milestone(7), milestone(30)];
+  async retention(projectId, options) {
+    const days = [1, 7, 30];
+    const dayMs = 86_400_000;
+    // Each eligible visitor contributes at most one return per milestone.
+    const rows = await User.collection.aggregate([
+      { $match: { projectId } },
+      { $project: { userId: 1, firstSeen: 1, day: { $literal: days } } },
+      { $unwind: '$day' },
+      { $set: { start: { $add: ['$firstSeen', { $multiply: ['$day', dayMs] }] } } },
+      { $match: { $expr: { $lte: ['$start', '$$NOW'] } } },
+      { $lookup: {
+        from: Session.collection.name,
+        let: { visitor: '$userId', start: '$start', end: { $add: ['$start', dayMs] } },
+        pipeline: [
+          { $match: { projectId, $expr: { $and: [
+            { $eq: ['$userId', '$$visitor'] }, { $gte: ['$startTime', '$$start'] }, { $lt: ['$startTime', '$$end'] }
+          ] } } },
+          { $limit: 1 }, { $project: { _id: 1 } }
+        ],
+        as: 'returns'
+      } },
+      { $group: { _id: '$day', eligibleUsers: { $sum: 1 }, retainedUsers: { $sum: { $size: '$returns' } } } }
+    ], options).toArray();
+    return days.map(day => {
+      const { eligibleUsers = 0, retainedUsers = 0 } = rows.find(row => row._id === day) ?? {};
+      return { day, eligibleUsers, retainedUsers,
+        retentionRate: eligibleUsers ? Number((retainedUsers / eligibleUsers * 100).toFixed(1)) : 0 };
+    });
   }
 };
