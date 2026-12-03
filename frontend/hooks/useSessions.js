@@ -9,10 +9,10 @@ export function useSessions(projectId, page, limit, sort, search, device, browse
     placeholderData: prev => prev
   });
 }
-export function useSessionDetail(sessionId) {
+export function useSessionDetail(projectId, sessionId) {
   return useQuery({
-    queryKey: ['session', sessionId],
-    queryFn: () => endpoints.sessionDetail(sessionId),
+    queryKey: ['session', projectId, sessionId],
+    queryFn: () => endpoints.sessionDetail(projectId, sessionId),
     enabled: !!sessionId
   });
 }

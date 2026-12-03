@@ -3,22 +3,33 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import { env } from './config/env';
-import routes from './routes';
+import { createRoutes } from './routes';
+import eventRoutes from './routes/event.routes';
+import { dashboardAccess } from './middleware/dashboardAccess';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
-import { apiRateLimiter } from './middleware/rateLimiter';
-export function createApp() {
+import { createRateLimiters } from './middleware/rateLimiter';
+
+export function createApp({
+  access = dashboardAccess,
+  rateLimits = { windowMs: env.rateLimitWindowMs, max: env.rateLimitMax }
+} = {}) {
   const app = express();
+  app.set('query parser', 'simple');
+  const limits = createRateLimiters(rateLimits);
+  const parseJson = express.json({ limit: '1mb' });
   app.use(helmet());
-  app.use(cors({
+  app.use(morgan(':method :status :response-time ms'));
+  app.use('/api/events', cors({
+    origin: '*',
+    methods: ['POST', 'OPTIONS'],
+    allowedHeaders: ['Content-Type'],
+    exposedHeaders: ['Retry-After']
+  }), limits.ingest, parseJson, eventRoutes, notFoundHandler);
+  app.use('/api', cors({
     origin: env.clientOrigins,
-    credentials: true
-  }));
-  app.use(express.json({
-    limit: '1mb'
-  }));
-  app.use(morgan(env.nodeEnv === 'development' ? 'dev' : 'combined'));
-  app.use('/api', apiRateLimiter);
-  app.use('/api', routes);
+    methods: ['GET', 'POST', 'OPTIONS'],
+    exposedHeaders: ['Retry-After', 'X-Export-Truncated', 'X-Export-Row-Limit']
+  }), limits.dashboard, parseJson, createRoutes(access));
   app.use(notFoundHandler);
   app.use(errorHandler);
   return app;

@@ -19,34 +19,30 @@ async function testTools() {
   try {
     console.log('--- Testing getFunnel ---');
     const funnelResult = await (0, _agentTools.executeTool)('getFunnel', {
-      projectId: PROJECT_ID,
       steps: ['/', '/pricing'],
       days: 30
-    });
+    }, PROJECT_ID);
     console.log(JSON.stringify(funnelResult, null, 2));
     console.log('\\n');
     console.log('--- Testing getRetention ---');
-    const retentionResult = await (0, _agentTools.executeTool)('getRetention', {
-      projectId: PROJECT_ID
-    });
+    const retentionResult = await (0, _agentTools.executeTool)('getRetention', {}, PROJECT_ID);
     console.log(JSON.stringify(retentionResult, null, 2));
     console.log('\\n');
     console.log('--- Testing getPageStats ---');
     const pageStatsResult = await (0, _agentTools.executeTool)('getPageStats', {
-      projectId: PROJECT_ID,
       days: 7
-    });
+    }, PROJECT_ID);
     console.log(JSON.stringify(pageStatsResult, null, 2));
     console.log('\\n');
     console.log('--- Testing getHeatmapSummary ---');
     const heatmapResult = await (0, _agentTools.executeTool)('getHeatmapSummary', {
-      projectId: PROJECT_ID,
       pageUrl: '/'
-    });
+    }, PROJECT_ID);
     console.log(`Found ${heatmapResult.totalClicks} clicks for ${heatmapResult.pageUrl}. showing top 3 points:`);
     console.log(JSON.stringify(heatmapResult.points.slice(0, 3), null, 2));
   } catch (err) {
     console.error('Error executing tools:', err);
+    process.exitCode = 1;
   } finally {
     await _mongoose.default.disconnect();
     console.log('\\nDisconnected from Database');

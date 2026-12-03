@@ -1,45 +1,30 @@
+import { escapeRegExp } from '../utils/escapeRegExp';
 import { User } from '../models/User.model';
 export const userRepository = {
-  // Atomic upsert: creates the user on first sighting, otherwise just
-  // bumps lastSeen and fills in device info we didn't have yet.
-  async touchUser(userId, projectId, timestamp, device = {}) {
-    const cleanDevice = Object.fromEntries(Object.entries(device).filter(([, v]) => v !== undefined && v !== null && v !== ''));
-    return User.findOneAndUpdate({
-      userId,
-      projectId
-    }, {
-      $setOnInsert: {
-        firstSeen: timestamp,
-        isReturning: false
-      },
-      $set: {
-        lastSeen: timestamp,
-        ...cleanDevice
+  async applyEvent(event, newSession, transaction) {
+    const { userId, projectId, timestamp, metadata } = event;
+    const identity = { userId, projectId };
+    const user = await User.findOne(identity).select('+deviceObservedAt').session(transaction).lean();
+    const fields = {};
+    for (const key of ['browser', 'os', 'device', 'screenSize', 'language', 'timezone']) {
+      if (typeof metadata[key] !== 'string' || !metadata[key]) continue;
+      // Legacy values lack a field clock. Preserve them against older observations.
+      const observedAt = user?.deviceObservedAt?.[key] ?? (user?.[key] ? user.lastSeen : null);
+      if (!observedAt || timestamp >= observedAt) {
+        fields[key] = metadata[key];
+        fields['deviceObservedAt.' + key] = timestamp;
       }
-    }, {
-      upsert: true,
-      new: true
-    });
+    }
+    if (newSession && (user?.totalSessions ?? 0) > 0) fields.isReturning = true;
+    await User.updateOne(identity, {
+      $min: { firstSeen: timestamp },
+      $max: { lastSeen: timestamp },
+      $inc: { totalSessions: Number(newSession) },
+      $set: fields
+    }, { upsert: true, session: transaction });
   },
-  async markReturning(userId, projectId) {
-    return User.updateOne({
-      userId,
-      projectId
-    }, {
-      $set: {
-        isReturning: true
-      }
-    });
-  },
-  async incrementSessionCount(userId, projectId) {
-    return User.updateOne({
-      userId,
-      projectId
-    }, {
-      $inc: {
-        totalSessions: 1
-      }
-    });
+  async findOne(userId, projectId) {
+    return User.findOne({ userId, projectId }).lean();
   },
   async list(projectId, page, limit, search) {
     const filter = {
@@ -47,7 +32,7 @@ export const userRepository = {
     };
     if (search) {
       filter.userId = {
-        $regex: search,
+        $regex: escapeRegExp(search),
         $options: 'i'
       };
     }
@@ -58,11 +43,5 @@ export const userRepository = {
       items,
       total
     };
-  },
-  async findOne(userId, projectId) {
-    return User.findOne({
-      userId,
-      projectId
-    }).lean();
   }
 };

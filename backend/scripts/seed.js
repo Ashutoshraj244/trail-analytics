@@ -15,7 +15,6 @@ const browsers = ['Chrome', 'Safari', 'Firefox', 'Edge'];
 const os = ['Windows', 'macOS', 'iOS', 'Android'];
 const devices = ['desktop', 'mobile', 'tablet'];
 const pages = ['/', '/pricing', '/about', '/checkout', '/blog'];
-const eventTypes = ['page_view', 'click', 'scroll_depth', 'performance', 'rage_click', 'dead_click'];
 const randomItem = arr => arr[Math.floor(Math.random() * arr.length)];
 const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 const uuid = () => Math.random().toString(36).substring(2) + Date.now().toString(36);
