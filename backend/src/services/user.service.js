@@ -20,11 +20,10 @@ export const userService = {
     if (!user) throw new ApiError(404, `No user found with id ${userId}`);
     const {
       items: sessions
-    } = await sessionRepository.list(projectId, 1, 50, '-startTime', {});
-    const userSessions = sessions.filter(s => s.userId === userId);
+    } = await sessionRepository.list(projectId, 1, 50, '-startTime', { userId });
     return {
       user,
-      sessions: userSessions
+      sessions
     };
   }
 };

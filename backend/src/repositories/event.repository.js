@@ -1,34 +1,31 @@
 import { Event } from '../models/Event.model';
 export const eventRepository = {
-  async insertMany(events) {
-    // ordered:false so one duplicate eventId (e.g. a retried beacon) doesn't
-    // sink the rest of the batch.
-    return Event.insertMany(events, {
-      ordered: false
-    }).catch(err => {
-      if (err?.writeErrors) return err.insertedDocs ?? [];
-      throw err;
-    });
+  async insertIfNew(event, transaction) {
+    const now = new Date();
+    const result = await Event.updateOne({
+      projectId: event.projectId,
+      eventId: event.eventId
+    }, {
+      $setOnInsert: { ...event, createdAt: now, updatedAt: now }
+    }, { upsert: true, timestamps: false, session: transaction });
+    return result.upsertedCount === 1;
   },
-  async timelineForSession(sessionId) {
-    return Event.find({
-      sessionId
-    }).sort({
-      timestamp: 1
-    }).lean();
-  },
-  async heatmapClicks(projectId, pageUrl) {
+  async timelineForSession(projectId, sessionId) {
     return Event.find({
       projectId,
-      pageUrl,
-      eventType: 'click'
-    }, {
-      'metadata.x': 1,
-      'metadata.y': 1,
-      'metadata.viewportWidth': 1,
-      'metadata.viewportHeight': 1,
-      _id: 0
+      sessionId
+    }).sort({
+      timestamp: 1, eventId: 1
     }).lean();
+  },
+  heatmapClicks(projectId, pageUrl, options) {
+    return Event.collection.find({ projectId, pageUrl, eventType: 'click' }, {
+      ...options,
+      projection: {
+        'metadata.x': 1, 'metadata.y': 1, 'metadata.viewportWidth': 1,
+        'metadata.viewportHeight': 1, 'metadata.coordinateSpace': 1, _id: 0
+      }
+    });
   },
   async eventTypeDistribution(projectId, since) {
     return Event.aggregate([{
@@ -90,101 +87,41 @@ export const eventRepository = {
       }
     }]);
   },
-  async pageStats(projectId, since) {
-    return Event.aggregate([{
-      $match: {
-        projectId,
-        timestamp: {
-          $gte: since
-        }
-      }
-    }, {
-      $group: {
+  async pageStats(projectId, since, options, limit) {
+    const pipeline = [
+      { $match: { projectId, timestamp: { $gte: since } } },
+      { $group: {
         _id: '$pageUrl',
-        views: {
-          $sum: {
-            $cond: [{
-              $eq: ['$eventType', 'page_view']
-            }, 1, 0]
-          }
-        },
-        clicks: {
-          $sum: {
-            $cond: [{
-              $eq: ['$eventType', 'click']
-            }, 1, 0]
-          }
-        },
-        uniqueVisitors: {
-          $addToSet: '$userId'
-        }
-      }
-    }, {
-      $project: {
-        _id: 0,
-        pageUrl: '$_id',
-        views: 1,
-        clicks: 1,
-        uniqueVisitors: {
-          $size: '$uniqueVisitors'
-        }
-      }
-    }, {
-      $sort: {
-        views: -1
-      }
-    }]);
+        views: { $sum: { $cond: [{ $eq: ['$eventType', 'page_view'] }, 1, 0] } },
+        clicks: { $sum: { $cond: [{ $eq: ['$eventType', 'click'] }, 1, 0] } },
+        visitors: { $addToSet: '$userId' },
+        avgSeconds: { $avg: { $cond: [{ $eq: ['$eventType', 'page_leave'] }, '$metadata.timeOnPageSeconds', null] } }
+      } },
+      { $sort: { views: -1, _id: 1 } }
+    ];
+    if (limit) pipeline.push({ $limit: limit });
+    pipeline.push({ $project: { _id: 0, pageUrl: '$_id', views: 1, clicks: 1,
+      uniqueVisitors: { $size: '$visitors' }, avgSeconds: 1 } });
+    return Event.collection.aggregate(pipeline, { ...options, allowDiskUse: true }).toArray();
   },
-  async avgTimeOnPage(projectId, since) {
-    return Event.aggregate([{
-      $match: {
-        projectId,
-        eventType: 'page_leave',
-        timestamp: {
-          $gte: since
-        },
-        'metadata.timeOnPageSeconds': {
-          $exists: true
-        }
+  async funnelCounts(projectId, steps, since, options) {
+    const results = steps.map(step => ({ step, sessions: 0 }));
+    const events = Event.collection.aggregate([
+      { $match: { projectId, eventType: 'page_view', pageUrl: { $in: steps }, timestamp: { $gte: since } } },
+      { $sort: { sessionId: 1, timestamp: 1, eventId: 1 } },
+      { $project: { _id: 0, sessionId: 1, pageUrl: 1 } }
+    ], { ...options, allowDiskUse: true });
+    let currentSession;
+    let nextStep = 0;
+    for await (const event of events) {
+      if (event.sessionId !== currentSession) {
+        currentSession = event.sessionId;
+        nextStep = 0;
       }
-    }, {
-      $group: {
-        _id: '$pageUrl',
-        avgSeconds: {
-          $avg: '$metadata.timeOnPageSeconds'
-        }
+      if (nextStep < steps.length && event.pageUrl === steps[nextStep]) {
+        results[nextStep].sessions++;
+        nextStep++;
       }
-    }, {
-      $project: {
-        _id: 0,
-        pageUrl: '$_id',
-        avgSeconds: 1
-      }
-    }]);
-  },
-  async funnelCounts(projectId, steps, since) {
-    // For each step, count distinct sessions that hit a page_view on that URL,
-    // restricted to sessions that already cleared the previous step.
-    const results = [];
-    let allowedSessions = null;
-    for (const step of steps) {
-      const match = {
-        projectId,
-        eventType: 'page_view',
-        pageUrl: step,
-        timestamp: {
-          $gte: since
-        }
-      };
-      if (allowedSessions) match.sessionId = {
-        $in: allowedSessions
-      };
-      const sessionIds = await Event.distinct('sessionId', match);
-      results.push({
-        step,
-        sessions: sessionIds.length
-      });
-      allowedSessions = sessionIds;
     }
     return results;
   }

@@ -1,42 +1,38 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { getSocket } from '@/services/socket';
+import { connectLiveSocket } from '@/services/socket';
+
+const initial = { count: 0, feed: [], connected: false, connectionError: false };
+
 export function useLiveVisitors(projectId) {
-  const [count, setCount] = useState(0);
-  const [feed, setFeed] = useState([]);
-  const [connected, setConnected] = useState(false);
+  const [live, setLive] = useState(null);
   useEffect(() => {
-    const socket = getSocket();
-    const onConnect = () => {
-      setConnected(true);
-      socket.emit('subscribe', projectId);
-    };
-    const onDisconnect = () => setConnected(false);
-    const onCount = payload => {
-      if (payload.projectId === projectId) setCount(payload.count);
-    };
-    const onEvent = payload => {
-      if (payload.projectId === projectId) {
-        setFeed(prev => [payload, ...prev].slice(0, 50));
-      }
-    };
-    socket.on('connect', onConnect);
-    socket.on('disconnect', onDisconnect);
-    socket.on('live:count', onCount);
-    socket.on('event:new', onEvent);
-    if (socket.connected) onConnect();
+    const socket = connectLiveSocket(projectId);
+    let active = true;
+    function update(change) {
+      if (!active) return;
+      setLive(current => ({
+        ...(current?.projectId === projectId ? current : initial),
+        ...change(current?.projectId === projectId ? current : initial),
+        projectId
+      }));
+    }
+    socket.on('connect', () => update(() => ({ connected: true, connectionError: false })));
+    socket.on('disconnect', () => update(() => ({ connected: false, count: 0 })));
+    socket.on('connect_error', () => update(() => ({ connected: false, connectionError: !socket.active })));
+    socket.on('live:count', payload => {
+      if (payload.projectId === projectId) update(() => ({ count: payload.count }));
+    });
+    socket.on('event:new', payload => {
+      if (payload.projectId === projectId) update(state => ({ feed: [payload, ...state.feed].slice(0, 50) }));
+    });
     return () => {
-      socket.emit('unsubscribe', projectId);
-      socket.off('connect', onConnect);
-      socket.off('disconnect', onDisconnect);
-      socket.off('live:count', onCount);
-      socket.off('event:new', onEvent);
+      active = false;
+      socket.removeAllListeners();
+      socket.disconnect();
     };
   }, [projectId]);
-  return {
-    count,
-    feed,
-    connected
-  };
+
+  return live?.projectId === projectId ? live : initial;
 }

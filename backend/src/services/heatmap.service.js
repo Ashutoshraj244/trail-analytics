@@ -5,15 +5,22 @@ export const heatmapService = {
   // 1440px screen and a 375px phone land in the same bucket, then bucket
   // into a coarse grid so the dashboard isn't asked to render thousands of
   // individually-positioned dots.
-  async clicksForPage(projectId, pageUrl) {
-    const raw = await eventRepository.heatmapClicks(projectId, pageUrl);
+  async clicksForPage(projectId, pageUrl, options) {
+    const raw = eventRepository.heatmapClicks(projectId, pageUrl, options);
     const GRID = 40; // 40x40 buckets across the normalized page
     const buckets = new Map();
-    for (const r of raw) {
+    let totalClicks = 0;
+    for await (const r of raw) {
+      totalClicks++;
       const meta = r.metadata;
-      if (!meta || typeof meta.x !== 'number' || typeof meta.y !== 'number') continue;
-      const vw = meta.viewportWidth || 1440;
-      const vh = meta.viewportHeight || 900;
+      if (!meta || !Number.isFinite(meta.x) || !Number.isFinite(meta.y)) continue;
+      const hasWidth = Number.isFinite(meta.viewportWidth) && meta.viewportWidth > 0;
+      const hasHeight = Number.isFinite(meta.viewportHeight) && meta.viewportHeight > 0;
+      if (meta.coordinateSpace === 'viewport' && (!hasWidth || !hasHeight)) continue;
+      // Legacy events did not store the scroll offset. Keep their original
+      // approximation and clamp them to the grid.
+      const vw = hasWidth ? meta.viewportWidth : 1440;
+      const vh = hasHeight ? meta.viewportHeight : 900;
       const nx = Math.min(1, Math.max(0, meta.x / vw));
       const ny = Math.min(1, Math.max(0, meta.y / vh));
       const bx = Math.round(nx * GRID);
@@ -32,7 +39,7 @@ export const heatmapService = {
     }
     return {
       pageUrl,
-      totalClicks: raw.length,
+      totalClicks,
       points: Array.from(buckets.values()).sort((a, b) => b.clicks - a.clicks)
     };
   }

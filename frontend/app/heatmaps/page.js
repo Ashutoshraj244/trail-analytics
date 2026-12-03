@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Flame, MousePointerClick } from 'lucide-react';
 import { useProject } from '@/components/providers/ProjectProvider';
 import { usePages } from '@/hooks/usePages';
 import { useHeatmap } from '@/hooks/useHeatmap';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/Card';
 import { Select } from '@/components/ui/Select';
+import { QueryError } from '@/components/ui/QueryError';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { HeatmapCanvas } from '@/components/dashboard/HeatmapCanvas';
@@ -17,19 +18,23 @@ export default function HeatmapsPage() {
   } = useProject();
   const {
     data: pages,
-    isLoading: pagesLoading
+    isLoading: pagesLoading,
+    isError: pagesError,
+    refetch: retryPages
   } = usePages(projectId, days);
-  const [selectedPage, setSelectedPage] = useState(null);
+  const [chosenPage, setChosenPage] = useState(null);
   const [opacity, setOpacity] = useState(80);
   const [mode, setMode] = useState('density');
-  useEffect(() => {
-    if (!selectedPage && pages && pages.length > 0) setSelectedPage(pages[0].pageUrl);
-  }, [pages, selectedPage]);
+  const selectedPage = pages?.some(page => page.pageUrl === chosenPage)
+    ? chosenPage : pages?.[0]?.pageUrl;
   const {
     data: heatmap,
-    isLoading: heatmapLoading
+    isLoading: heatmapLoading,
+    isError: heatmapError,
+    refetch: retryHeatmap
   } = useHeatmap(projectId, selectedPage);
   if (pagesLoading) return <Skeleton className="h-96" />;
+  if (pagesError) return <Card><QueryError title="Could not load pages" retry={retryPages} /></Card>;
   if (!pages || pages.length === 0) {
     return <Card>
         <EmptyState icon={Flame} title="No pages tracked yet" description="Heatmaps need click data first — browse a tracked site for a bit, then come back." />
@@ -47,7 +52,7 @@ export default function HeatmapsPage() {
         </CardHeader>
         <CardContent className="space-y-4 pt-3">
           <div className="flex flex-wrap items-center gap-3">
-            <Select value={selectedPage ?? ''} onChange={e => setSelectedPage(e.target.value)} className="min-w-[220px]">
+            <Select value={selectedPage ?? ''} onChange={e => setChosenPage(e.target.value)} className="min-w-[220px]">
               {pages.map(p => <option key={p.pageUrl} value={p.pageUrl}>
                   {p.pageUrl} ({p.clicks} clicks)
                 </option>)}
@@ -69,7 +74,7 @@ export default function HeatmapsPage() {
               </span>}
           </div>
 
-          {heatmapLoading || !heatmap ? <Skeleton className="aspect-[16/10] w-full" /> : <HeatmapCanvas points={heatmap.points} pageUrl={heatmap.pageUrl} opacity={opacity} mode={mode} />}
+          {heatmapError ? <QueryError title="Could not load heatmap" retry={retryHeatmap} /> : heatmapLoading || !heatmap ? <Skeleton className="aspect-[16/10] w-full" /> : <HeatmapCanvas points={heatmap.points} pageUrl={heatmap.pageUrl} opacity={opacity} mode={mode} />}
         </CardContent>
       </Card>
 

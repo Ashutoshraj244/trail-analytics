@@ -20,8 +20,8 @@ based on the question.
 ![Agentic Insights](docs/images/insights.png)
 
 ### Overview Dashboard
-Real-time snapshot of total users, sessions, events, page views, average
-session duration, and bounce rate, with time-range filtering and a live
+Date-range snapshot of total users, sessions, events, page views, average
+session duration, and bounce rate, with time-range filtering and a
 breakdown of activity by event type.
 
 ![Overview](docs/images/overview.png)
@@ -54,39 +54,51 @@ on page, with raw event export.
 
 ```
 trail-analytics/
-├── backend/        Express + TypeScript API, MongoDB/Mongoose, Socket.io
+├── backend/        Express JavaScript API, MongoDB/Mongoose, Socket.io
 ├── tracker-sdk/     The vanilla JS snippet sites embed (tracker.js + a demo page)
 └── frontend/        Next.js 15 dashboard
 ```
 
-Each folder is its own npm project with its own `package.json` — there's no monorepo tooling, just three
-things that talk to each other over HTTP/WebSocket.
+The backend and frontend have separate npm manifests. The dependency-free tracker is served as a static script.
+The three components communicate over HTTP and Socket.IO.
 
 ## Tech stack
 
-- **Backend:** Node.js, Express, TypeScript, Mongoose, Zod for validation, Socket.io for the live feed, Helmet +
+- **Backend:** Node.js, Express, JavaScript, Mongoose, Zod for validation, Socket.io for the live feed, Helmet +
   rate limiting for basic hardening
 - **Tracker:** zero-dependency vanilla JS, no build step
-- **Frontend:** Next.js 15 (App Router), TypeScript, Tailwind, TanStack Query, Recharts, socket.io-client
+- **Frontend:** Next.js 15 (App Router), JavaScript, Tailwind, TanStack Query, Recharts, socket.io-client
 
 ## Quickstart
 
-You'll want three terminals: one for the backend, one for the frontend, and a browser tab for the demo page
-that has the tracker installed.
+**Upgrading an existing installation?** Use the [local upgrade and backup procedure](docs/Trail_Analytics_Integration.md#upgrade-an-existing-local-installation) before changing the database or starting the new API. The quickstart below is for a fresh database.
+
+Use Node.js 22 or newer. Open one terminal for the backend, one for the frontend, and a browser tab for
+the demo page that has the tracker installed.
 
 ### 1. MongoDB
 
 Easiest path: a free [MongoDB Atlas](https://www.mongodb.com/cloud/atlas) cluster. If you already have a shared
 Atlas cluster from another project, you don't need a new one — just point `MONGO_URI` at a fresh database name
 on the same cluster (e.g. `.../trail-analytics?retryWrites=true...`) and Mongo will create it on first write.
-Running Mongo locally with `mongod` works exactly the same way, just swap the connection string.
+Ingestion uses MongoDB transactions. Use Atlas or a local MongoDB replica set. A standalone
+`mongod` cannot run transactions. For a new local development database:
+
+```bash
+mkdir -p "$HOME/.trail-dev-mongo"
+mongod --dbpath "$HOME/.trail-dev-mongo" --bind_ip 127.0.0.1 --replSet trail-dev
+# In another terminal, initialize the replica set once.
+mongosh --eval 'rs.initiate({_id:"trail-dev",members:[{_id:0,host:"localhost:27017"}]})'
+```
+
+Store the database directory outside version control. Wait until `mongosh --quiet --eval 'db.hello().isWritablePrimary'` returns `true`.
 
 ### 2. Backend
 
 ```bash
 cd backend
-cp .env.example .env       # then edit MONGO_URI if you're not using the default local one
-npm install
+cp .env.example .env       # set MONGO_URI and a dashboard token before starting
+npm ci
 npm run dev
 ```
 
@@ -98,12 +110,12 @@ This starts the API on `http://localhost:4000`. Check `http://localhost:4000/api
 ```bash
 cd frontend
 cp .env.local.example .env.local   # defaults already point at localhost:4000, edit if needed
-npm install
+npm ci
 npm run dev
 ```
 
-Dashboard's now at `http://localhost:3000`. It'll be empty until some events come in — that's what the next
-step is for.
+Open `http://localhost:3000`. Follow [Dashboard access](#dashboard-access) to configure and enter a token
+for `demo-project`. The unlocked dashboard displays data after the tracker sends events.
 
 ### 4. Send it some data
 
@@ -130,10 +142,13 @@ See `tracker-sdk/README.md` for the full config reference and what each event ty
 | Variable | Default | Notes |
 |---|---|---|
 | `PORT` | `4000` | |
-| `MONGO_URI` | `mongodb://127.0.0.1:27017/trail-analytics` | Atlas connection string works the same way |
+| `MONGO_URI` | `mongodb://127.0.0.1:27017/trail-analytics` | API fallback only. Set an explicit database URI for migration. Use a replica set or compatible sharded deployment. |
+| `DASHBOARD_PROJECT_TOKENS` | `{}` | Backend-only JSON mapping of project IDs to distinct viewer tokens. Empty locks dashboard reads and Socket.IO. |
+| `GEMINI_API_KEY` | unset | Optional backend-only credential. Enables sending authorized project analytics to Gemini. |
+| `NODE_ENV` | `development` | Set to `production` for a production runtime. |
 | `CLIENT_ORIGIN` | `http://localhost:3000` | comma-separated if you need more than one |
 | `RATE_LIMIT_WINDOW_MS` / `RATE_LIMIT_MAX` | `60000` / `300` | applies to the dashboard-facing API; ingestion gets 4x this ceiling |
-| `SESSION_IDLE_TIMEOUT_MIN` | `30` | how long a session can go quiet before it's swept as ended |
+| `SESSION_IDLE_TIMEOUT_MIN` | `30` | inactivity threshold used when reporting stored session status |
 | `LIVE_VISITOR_WINDOW_SEC` | `60` | how recent a session's last event needs to be to count as "live" |
 
 **`frontend/.env.local`**
@@ -151,8 +166,8 @@ See `tracker-sdk/README.md` for the full config reference and what each event ty
         ▼
   POST /api/events  ──────────────►  Express + Zod validation
         │                                   │
-        │                          upserts User + Session,
-        │                          inserts Event, emits Socket.io
+        │                          transaction deduplicates Event, updates Session + User;
+        │                          emits Socket.IO after commit
         ▼                                   │
      MongoDB                                ▼
   (Users / Sessions / Events,        connected dashboards get
@@ -163,7 +178,7 @@ See `tracker-sdk/README.md` for the full config reference and what each event ty
   GET /api/analytics/*, /api/sessions, /api/heatmap, /api/users, /api/export
         │
         ▼
-  Next.js dashboard (React Query polling + Socket.io for the live tab)
+  Next.js dashboard (React Query + Socket.io for the live tab)
 ```
 
 Backend folder structure follows a fairly standard layered split — `routes → controllers → services →
@@ -177,9 +192,8 @@ A few places where the original spec was ambiguous or where I made a deliberate 
 surprise when you go looking for something:
 
 - **Sessions don't use the tracker's own WebSocket connection.** The tracker stays dependency-light and only
-  ever does `fetch`/`sendBeacon` to the events endpoint. The backend itself maintains an in-memory map of
-  recently-active sessions per project and broadcasts that over Socket.io to *dashboard* clients. Simpler, and
-  it means the tracker never needs an open socket just sitting on a visitor's page.
+  ever does `fetch`/`sendBeacon` to the events endpoint. The backend queries MongoDB for recently active
+  sessions and broadcasts counts and new events over Socket.IO to dashboard clients.
 - **The heatmap renders a normalized grid, not a screenshot of the real page.** Click coordinates are captured
   and normalized against the viewport they happened in, then bucketed so they line up across screen sizes — but
   the "page" underneath is a placeholder, not a pixel-accurate render. Getting an actual screenshot under there
@@ -189,15 +203,14 @@ surprise when you go looking for something:
 - **Retention is computed from raw session timestamps at request time**, not a precomputed cohort table. Fine at
   demo scale; at real scale you'd materialize this with a scheduled job instead of recomputing it live.
 - **Custom events** (`Analytics.track("whatever", {...})`) aren't restricted to the built-in event types — the
-  validator just checks for a non-empty string. The dashboard's prebuilt charts are built around the standard
+  validator accepts names from 1 to 64 characters and checks the event envelope. The dashboard's prebuilt charts are built around the standard
   set, but custom events still land in Mongo and you can query them directly.
 
 ## Known limitations & what I'd do differently at scale
 
 Being upfront about this since it's the kind of thing that comes up in a project defense:
 
-- **Event ingestion does a few sequential upserts per event** (touch user → upsert session → insert event) rather
-  than batching everything into one write. Fine for a demo's worth of traffic; for real volume I'd push events
+- **Event ingestion runs one transaction per request.** It attempts the project-scoped event insert first. Each new event updates its session and visitor. Replays skip those updates. Writes for a batch run sequentially. Fine for a demo's worth of traffic; for real volume I'd push events
   onto a queue (Redis Streams / Kafka / SQS) and have a worker batch-write with `bulkWrite`, so the ingestion
   endpoint stays a thin, fast write to a queue instead of doing the aggregation work inline.
 - **No Redis cache layer**, even though the original brief mentioned it as optional. The aggregation queries
@@ -220,5 +233,16 @@ cd backend
 npm test
 ```
 
-Runs against an in-memory MongoDB instance (`mongodb-memory-server`), so it doesn't touch your real database.
+Runs against a temporary MongoDB replica set (`mongodb-memory-server`), so it doesn't touch your real database.
 Heads up: the first run downloads a small `mongod` binary, so it needs internet access once.
+
+## Dashboard access
+
+Configure a separate random token for each project in the backend's `DASHBOARD_PROJECT_TOKENS` JSON
+object. Generate a token with `node -p "require('node:crypto').randomBytes(32).toString('base64url')"`.
+Use `DASHBOARD_PROJECT_TOKENS='{"demo-project":"<generated token>"}'` in the local backend environment,
+replacing the placeholder with your token. Restart the backend after configuration and enter the token in the dashboard after selecting that project. Keep tokens in backend configuration and use
+HTTPS outside localhost. Public tracker snippets use the project ID alone. The tracker can send events
+while the dashboard is locked. An empty token mapping leaves private API routes locked.
+
+The [independent review corrections](docs/Trail_Analytics_Review_Corrections.md) document the ingestion and migration contracts, Insights data sharing, and the commands for the compiled Chromium regression check.

@@ -2,23 +2,33 @@
 
 import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, Clock, Eye, Activity, ArrowRightFromLine, ArrowLeftToLine } from 'lucide-react';
+import { useProject } from '@/components/providers/ProjectProvider';
 import { useSessionDetail } from '@/hooks/useSessions';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { DeviceBadge } from '@/components/dashboard/DeviceBadge';
+import { QueryError } from '@/components/ui/QueryError';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { EventTimeline } from '@/components/dashboard/EventTimeline';
 import { formatDateTime, formatDuration, truncateUrl } from '@/lib/utils';
+function sessionIdFromRoute(segment) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
 export default function SessionDetailPage() {
   const params = useParams();
+  const { projectId } = useProject();
   const router = useRouter();
   const {
     data,
     isLoading,
-    isError
-  } = useSessionDetail(params.id);
+    isError, error, refetch
+  } = useSessionDetail(projectId, sessionIdFromRoute(params.id));
   return <div className="space-y-5">
       <Button variant="ghost" size="sm" onClick={() => router.push('/sessions')} className="-ml-2">
         <ArrowLeft size={14} /> Back to sessions
@@ -27,7 +37,9 @@ export default function SessionDetailPage() {
       {isLoading ? <div className="space-y-4">
           <Skeleton className="h-32" />
           <Skeleton className="h-96" />
-        </div> : isError || !data ? <Card>
+        </div> : isError && error?.response?.status !== 404 ? <Card>
+          <QueryError title="Could not load session" retry={refetch} />
+        </Card> : !data ? <Card>
           <EmptyState icon={Activity} title="Session not found" description="It may have been pruned, or the ID is wrong." />
         </Card> : <>
           <Card className="p-5">

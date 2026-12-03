@@ -13,7 +13,8 @@ export default function LivePage() {
   const {
     count,
     feed,
-    connected
+    connected,
+    connectionError
   } = useLiveVisitors(projectId);
   return <div className="space-y-4">
       <Card className="p-6">
@@ -21,7 +22,7 @@ export default function LivePage() {
           <div>
             <p className="flex items-center gap-2 text-xs text-muted">
               {connected ? <Wifi size={13} className="text-teal" /> : <WifiOff size={13} className="text-rose" />}
-              {connected ? 'Live — connected' : 'Reconnecting…'}
+              {connected ? 'Live — connected' : connectionError ? 'Unable to connect. Check dashboard access.' : 'Connecting…'}
             </p>
             <p className="mt-2 font-mono text-4xl tabular-nums text-ink">{count}</p>
             <p className="mt-1 text-xs text-muted">active visitor{count === 1 ? '' : 's'} right now</p>

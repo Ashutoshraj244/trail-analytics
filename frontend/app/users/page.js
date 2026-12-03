@@ -7,23 +7,24 @@ import { useUsers } from '@/hooks/useUsers';
 import { useRetention } from '@/hooks/useRetention';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
-import { Button } from '@/components/ui/Button';
+import { QueryError } from '@/components/ui/QueryError';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Pagination } from '@/components/ui/Pagination';
 import { Badge } from '@/components/ui/Badge';
 import { DeviceBadge } from '@/components/dashboard/DeviceBadge';
 import { formatDateTime } from '@/lib/utils';
-import { endpoints } from '@/services/api';
+import { ExportButton } from '@/components/dashboard/ExportButton';
 function RetentionStrip() {
   const {
     projectId
   } = useProject();
   const {
     data: retention,
-    isLoading
+    isLoading, isError, refetch
   } = useRetention(projectId);
   if (isLoading) return <Skeleton className="h-20" />;
+  if (isError) return <Card><QueryError title="Could not load retention" retry={refetch} /></Card>;
   if (!retention) return null;
   return <Card className="grid grid-cols-3 divide-x divide-border p-0">
       {retention.map(m => <div key={m.day} className="p-4">
@@ -55,7 +56,7 @@ export default function UsersPage() {
   useEffect(() => setPage(1), [projectId]);
   const {
     data,
-    isLoading
+    isLoading, isError, refetch
   } = useUsers(projectId, page, 20, search);
   return <div className="space-y-4">
       <RetentionStrip />
@@ -65,15 +66,13 @@ export default function UsersPage() {
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
           <Input value={searchInput} onChange={e => setSearchInput(e.target.value)} placeholder="Search by user ID..." className="pl-8" />
         </div>
-        <a href={endpoints.exportUrl(projectId, 'sessions', 'json')} target="_blank" rel="noreferrer">
-          <Button variant="outline" size="md">
+        <ExportButton projectId={projectId} type="sessions" format="json">
             <Download size={14} /> Export sessions
-          </Button>
-        </a>
+          </ExportButton>
       </div>
 
       <Card className="overflow-hidden">
-        {isLoading ? <div className="space-y-2 p-5">
+        {isError ? <QueryError title="Could not load visitors" retry={refetch} /> : isLoading ? <div className="space-y-2 p-5">
             {Array.from({
           length: 8
         }).map((_, i) => <Skeleton key={i} className="h-10" />)}

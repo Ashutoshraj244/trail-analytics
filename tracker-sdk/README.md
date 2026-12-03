@@ -18,17 +18,17 @@ no build step, no npm install on the consumer's side, just drop it on a page.
 That's it. From here it tracks, in the background, without any more code:
 
 - page views, page leaves, and tab visibility changes
-- clicks (coordinates, target element, trimmed text) — this is what powers the heatmap
+- clicks (viewport coordinates, target element, optional trimmed text) — this is what powers the heatmap
 - scroll depth at 25/50/75/100%
 - rage clicks (3+ clicks in the same spot within a second)
 - dead clicks (clicks on non-interactive elements that don't visibly do anything — heuristic, not perfect)
 - page load time, DOMContentLoaded, first paint, first contentful paint, largest contentful paint
-- session start/end with referrer + UTM params
+- session starts with referrer and UTM parameters, plus rollover after inactivity
 - basic device info: browser, OS, screen size, viewport, language, timezone
 
 Events are batched in memory and flushed every 5 seconds (or sooner, once 15
-events pile up), and again on page unload via `navigator.sendBeacon` so you
-don't lose the last few clicks before someone closes the tab.
+events pile up). On page hide, cross-origin delivery uses credentialless keepalive fetch.
+Same-origin delivery can use a beacon. The queue is memory-only and browser termination can lose pending events.
 
 ## Config options
 
@@ -40,7 +40,7 @@ don't lose the last few clicks before someone closes the tab.
 | `batchSize` | `15` | flush early once the queue hits this size |
 | `sessionIdleMinutes` | `30` | inactivity window before a new session starts |
 | `trackClicks` / `trackScrollDepth` / `trackPerformance` / `trackRageClicks` / `trackDeadClicks` | `true` | toggle individual collectors |
-| `debug` | `false` | logs every queued/flushed event to the console |
+| `debug` | `false` | logs initialization and delivery diagnostics |
 
 ## Custom events
 
@@ -75,3 +75,12 @@ collection and you can query them directly.
 Open `example/index.html` in a browser (with the backend running on
 `localhost:4000`) and click around. Open the network tab to watch events
 flush, or pass `debug: true` to `init()` to log everything to the console.
+
+### Collection defaults
+
+The SDK records page paths and omits URL query strings by default. Set `queryAllowlist` to a list
+of specific parameter names to retain. Choose names whose values are suitable for analytics.
+The existing UTM campaign fields are collected separately when present. Referrers exclude query
+strings and fragments. Click text is disabled by default and can be enabled per installation
+with `trackClickText: true`. Custom metadata and page path segments are supplied by your site.
+Historical records retain the values already stored.

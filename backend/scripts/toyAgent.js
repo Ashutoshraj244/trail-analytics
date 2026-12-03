@@ -164,7 +164,7 @@ async function runToyAgent() {
     // Inject the toolsUsed array for transparency
     finalData.toolsUsed = Array.from(new Set(toolsUsed));
     console.log(JSON.stringify(finalData, null, 2));
-  } catch (err) {
+  } catch {
     console.error("Failed to parse JSON. Raw output was:", finalJsonString);
     // In a real app, we would implement the 1-retry logic here
   }
