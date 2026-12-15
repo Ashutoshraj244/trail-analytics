@@ -7,9 +7,11 @@ import { useFunnel } from '@/hooks/useFunnel';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
+import { QueryError } from '@/components/ui/QueryError';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { formatNumber } from '@/lib/utils';
+const MAX_STEPS = 20;
 const DEFAULT_STEPS = ['/', '/pricing', '/checkout'];
 export default function FunnelsPage() {
   const {
@@ -20,7 +22,7 @@ export default function FunnelsPage() {
   const [submittedSteps, setSubmittedSteps] = useState(DEFAULT_STEPS);
   const {
     data: funnel,
-    isLoading,
+    isLoading, isError, refetch,
     isFetched
   } = useFunnel(projectId, submittedSteps, days);
   const updateStep = (i, value) => {
@@ -49,7 +51,7 @@ export default function FunnelsPage() {
                 </Button>}
             </div>)}
           <div className="flex items-center gap-2 pt-1">
-            <Button variant="ghost" size="sm" onClick={addStep}>
+            <Button variant="ghost" size="sm" onClick={addStep} disabled={draftSteps.length >= MAX_STEPS}>
               <Plus size={14} /> Add step
             </Button>
             <Button variant="primary" size="sm" disabled={!canRun} onClick={() => setSubmittedSteps(draftSteps.filter(s => s.trim()))}>
@@ -67,8 +69,8 @@ export default function FunnelsPage() {
           </div>
         </CardHeader>
         <CardContent className="pt-3">
-          {isLoading ? <Skeleton className="h-64" /> : !isFetched || !funnel || funnel.length === 0 ? <EmptyState icon={GitBranch} title="No funnel run yet" description="Add at least two steps and hit Analyze." /> : maxSessions === 0 ? <EmptyState icon={GitBranch} title="No sessions matched the first step" description="Double check the page URL matches exactly what the tracker records (check the Pages tab for exact paths)." /> : <div className="space-y-1">
-              {funnel.map((step, i) => <div key={step.step}>
+          {isError ? <QueryError title="Could not load funnel" retry={refetch} /> : isLoading ? <Skeleton className="h-64" /> : !isFetched || !funnel || funnel.length === 0 ? <EmptyState icon={GitBranch} title="No funnel run yet" description="Add at least two steps and hit Analyze." /> : maxSessions === 0 ? <EmptyState icon={GitBranch} title="No sessions matched the first step" description="Double check the page URL matches exactly what the tracker records (check the Pages tab for exact paths)." /> : <div className="space-y-1">
+              {funnel.map((step, i) => <div key={`${i}:${step.step}`}>
                   <div className="flex items-center gap-4">
                     <div className="flex-1">
                       <div className="mb-1.5 flex items-baseline justify-between text-xs">

@@ -6,6 +6,7 @@ import { useOverview } from '@/hooks/useOverview';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/Card';
 import { KpiCard } from '@/components/dashboard/KpiCard';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { QueryError } from '@/components/ui/QueryError';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { LineSeriesChart } from '@/components/charts/LineSeriesChart';
 import { EventDistributionBars } from '@/components/charts/EventDistributionBars';
@@ -18,7 +19,7 @@ export default function OverviewPage() {
   const {
     data,
     isLoading,
-    isError
+    isError, refetch
   } = useOverview(projectId, days);
   if (isLoading) {
     return <div className="space-y-5">
@@ -35,7 +36,7 @@ export default function OverviewPage() {
   }
   if (isError || !data) {
     return <Card>
-        <EmptyState icon={Activity} title="Couldn't load the overview" description="Make sure the backend is running and reachable at NEXT_PUBLIC_API_URL." />
+        <QueryError title="Couldn't load the overview" retry={refetch} />
       </Card>;
   }
   const {

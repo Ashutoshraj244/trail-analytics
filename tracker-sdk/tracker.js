@@ -20,6 +20,8 @@
     batchSize: 15, // flush early once the queue hits this size
     sessionIdleMinutes: 30, // inactivity window before a session is considered over
     trackClicks: true,
+    trackClickText: false,
+    queryAllowlist: [],
     trackScrollDepth: true,
     trackPerformance: true,
     trackRageClicks: true,
@@ -29,8 +31,16 @@
 
   var config = null;
   var queue = [];
+  var MAX_QUEUE = 500;
+  var MAX_BATCH_BYTES = 48 * 1024;
+  var inFlight = 0;
+  var retryAt = 0;
+  var failures = 0;
+  var encoder = new TextEncoder();
   var flushTimer = null;
-  var pageEnteredAt = null;
+  var currentPage = null;
+  var fallbackStorage = {};
+  var failedStorageWrites = new Set();
   var maxScrollDepth = 0;
   var scrollMilestonesFired = {};
   var recentClicks = []; // for rage click detection
@@ -56,19 +66,28 @@
     });
   }
 
+  function storageKey(key) {
+    return 'trail:' + config.projectId.length + ':' + config.projectId + ':' + key;
+  }
+
   function safeGet(key) {
+    key = storageKey(key);
+    if (failedStorageWrites.has(key)) return fallbackStorage[key];
     try {
-      return window.localStorage.getItem(key);
+      return window.localStorage.getItem(key) || fallbackStorage[key] || null;
     } catch (e) {
-      return null;
+      return fallbackStorage[key] || null;
     }
   }
 
   function safeSet(key, value) {
+    key = storageKey(key);
+    fallbackStorage[key] = value;
     try {
       window.localStorage.setItem(key, value);
+      failedStorageWrites.delete(key);
     } catch (e) {
-      /* storage disabled (private mode, etc) — tracking degrades silently */
+      failedStorageWrites.add(key);
     }
   }
 
@@ -77,32 +96,34 @@
     if (!id) {
       id = uuid();
       safeSet('trail_uid', id);
-      safeSet('trail_uid_first_seen', String(Date.now()));
     }
     return id;
   }
 
-  function getOrCreateSessionId() {
+  function ensureSession() {
     var now = Date.now();
     var existing = safeGet('trail_sid');
-    var lastActive = parseInt(safeGet('trail_sid_last_active') || '0', 10);
+    var lastActive = Number(safeGet('trail_sid_last_active')) || 0;
     var idleMs = config.sessionIdleMinutes * 60 * 1000;
 
-    var isNewSession = !existing || now - lastActive > idleMs;
-    var sid = isNewSession ? uuid() : existing;
-
-    safeSet('trail_sid', sid);
-    safeSet('trail_sid_last_active', String(now));
-
-    return { sessionId: sid, isNewSession: isNewSession };
-  }
-
-  function touchSession() {
-    var now = Date.now();
-    // avoid hammering localStorage on every mousemove-adjacent event
-    if (now - lastSessionTouch < 1000) return;
-    lastSessionTouch = now;
-    safeSet('trail_sid_last_active', String(now));
+    if (!existing || now - lastActive >= idleMs) {
+      var sessionId = uuid();
+      safeSet('trail_sid', sessionId);
+      if (currentPage && currentPage.path === pagePath()) {
+        currentPage = { path: currentPage.path, enteredAt: now, sessionId: sessionId };
+        maxScrollDepth = 0;
+        scrollMilestonesFired = {};
+      }
+      safeSet('trail_sid_last_active', String(now));
+      lastSessionTouch = now;
+      enqueue('session_start', Object.assign({
+        referrer: safeReferrer(),
+        utm: getUtmParams()
+      }, getDeviceInfo()));
+    } else if (now - lastSessionTouch >= 1000) {
+      safeSet('trail_sid_last_active', String(now));
+      lastSessionTouch = now;
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -167,53 +188,141 @@
   // Event queue
   // ---------------------------------------------------------------------
 
-  function buildEvent(eventType, metadata) {
+  function safeReferrer() {
+    if (!document.referrer) return undefined;
+    try {
+      var url = new URL(document.referrer);
+      if (url.protocol === 'http:' || url.protocol === 'https:') return url.origin + url.pathname;
+    } catch (err) {
+      log('referrer was not a valid URL', err);
+    }
+  }
+
+  function pagePath() {
+    var kept = new URLSearchParams();
+    if (config.queryAllowlist.length) {
+      var params = new URLSearchParams(window.location.search);
+      config.queryAllowlist.forEach(function (name) {
+        params.getAll(name).forEach(function (value) { kept.append(name, value); });
+      });
+      kept.sort();
+    }
+    var query = kept.toString();
+    var suffix = query && query.length < 512 ? '?' + query : '';
+    return (window.location.pathname || '/').slice(0, 2048 - suffix.length) + suffix;
+  }
+
+  function buildEvent(eventType, metadata, page) {
     return {
       eventId: uuid(),
       projectId: config.projectId,
-      sessionId: safeGet('trail_sid'),
+      sessionId: page?.sessionId || safeGet('trail_sid'),
       userId: safeGet('trail_uid'),
       eventType: eventType,
-      pageUrl: window.location.pathname + window.location.search,
+      pageUrl: page?.path || pagePath(),
       timestamp: new Date().toISOString(),
       metadata: metadata || {},
     };
   }
 
-  function track(eventType, metadata) {
-    if (!config) return;
-    touchSession();
-    var evt = buildEvent(eventType, metadata);
-    queue.push(evt);
-    log('queued', eventType, evt);
-    if (queue.length >= config.batchSize) flush();
+  function track(eventType, metadata, deferFlush) {
+    if (!config || typeof eventType !== 'string' || !eventType || eventType.length > 64) return;
+    if (eventType !== 'page_leave' && eventType !== 'visibility_change') ensureSession();
+    enqueue(eventType, metadata);
+    if (!deferFlush && queue.length >= config.batchSize) flush();
   }
 
-  function flush(useBeacon) {
-    if (queue.length === 0) return;
-    var batch = queue.splice(0, queue.length);
-    var payload = JSON.stringify(batch.length === 1 ? batch[0] : batch);
-
-    if (useBeacon && navigator.sendBeacon) {
-      var blob = new Blob([payload], { type: 'application/json' });
-      navigator.sendBeacon(config.apiUrl, blob);
-      log('flushed via beacon', batch.length, 'events');
+  function enqueue(eventType, metadata, page) {
+    if (queue.length + inFlight >= MAX_QUEUE) {
+      log('queue full, discarding new event');
       return;
     }
+    var json;
+    try {
+      json = JSON.stringify(buildEvent(eventType, metadata, page));
+    } catch (err) {
+      log('event could not be serialized', err);
+      return;
+    }
+    var bytes = encoder.encode(json).length;
+    if (bytes + 2 > MAX_BATCH_BYTES) {
+      log('event exceeds payload size limit');
+      return;
+    }
+    queue.push({ json: json, bytes: bytes });
+  }
 
-    fetch(config.apiUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: payload,
-      keepalive: true,
-    })
-      .then(function () {
-        log('flushed', batch.length, 'events');
-      })
-      .catch(function (err) {
-        log('flush failed, re-queueing', err);
-        queue = batch.concat(queue);
+  function retry(batch, response) {
+    failures++;
+    var backoff = Math.min(30000, 1000 * Math.pow(2, Math.min(failures - 1, 5)));
+    var header = response && response.headers.get('Retry-After');
+    if (header) {
+      var seconds = Number(header);
+      var delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now();
+      if (Number.isFinite(delay)) backoff = Math.max(backoff, delay);
+    }
+    retryAt = Date.now() + backoff;
+    queue = batch.concat(queue);
+  }
+
+  async function flush(useBeacon) {
+    if (inFlight || queue.length === 0 || Date.now() < retryAt) return;
+    var size = 2; // array delimiters
+    var count = 0;
+    while (count < queue.length && count < config.batchSize && queue[count].group === queue[0].group) {
+      var nextSize = size + queue[count].bytes + (count ? 1 : 0);
+      if (nextSize > MAX_BATCH_BYTES) break;
+      size = nextSize;
+      count++;
+    }
+    var batch = queue.splice(0, count);
+    var payload = '[' + batch.map(function (event) { return event.json; }).join(',') + ']';
+    inFlight = count;
+    var timeout;
+    try {
+      if (useBeacon && navigator.sendBeacon &&
+          new URL(config.apiUrl, window.location.href).origin === new URL(window.location.href).origin) {
+        try {
+          if (navigator.sendBeacon(config.apiUrl, new Blob([payload], { type: 'application/json' }))) {
+            return;
+          }
+        } catch (err) {
+          log('beacon unavailable', err);
+        }
+      }
+      var controller = new AbortController();
+      if (!useBeacon) timeout = setTimeout(function () { controller.abort(); }, 15000);
+      var response = await fetch(config.apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+        credentials: 'omit',
+        keepalive: Boolean(useBeacon),
+        signal: controller.signal
       });
+      if (!response.ok && (response.status >= 500 || response.status === 429 || response.status === 408)) {
+        retry(batch, response);
+      } else {
+        failures = 0;
+        retryAt = 0;
+        if ([400, 409, 413, 422].includes(response.status) && batch.length > 1) {
+          // Both halves retain their IDs and cannot be recombined by the next flush.
+          var middle = Math.ceil(batch.length / 2);
+          var left = {};
+          var right = {};
+          batch.forEach(function (record, index) { record.group = index < middle ? left : right; });
+          queue = batch.concat(queue);
+        } else if (!response.ok) {
+          log('server permanently rejected delivery', response.status);
+        }
+      }
+    } catch (err) {
+      retry(batch);
+      log('delivery failed, retaining batch', err);
+    } finally {
+      clearTimeout(timeout);
+      inFlight = 0;
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -221,15 +330,17 @@
   // ---------------------------------------------------------------------
 
   function trackPageView() {
-    pageEnteredAt = Date.now();
+    track('page_view', getDeviceInfo());
+    currentPage = { path: pagePath(), enteredAt: Date.now(), sessionId: safeGet('trail_sid') };
     maxScrollDepth = 0;
     scrollMilestonesFired = {};
-    track('page_view', getDeviceInfo());
   }
 
   function trackPageLeave() {
-    var timeOnPage = pageEnteredAt ? Math.round((Date.now() - pageEnteredAt) / 1000) : 0;
-    track('page_leave', { timeOnPageSeconds: timeOnPage, maxScrollDepth: maxScrollDepth });
+    if (!currentPage) return;
+    var timeOnPage = Math.round((Date.now() - currentPage.enteredAt) / 1000);
+    enqueue('page_leave', { timeOnPageSeconds: timeOnPage, maxScrollDepth: maxScrollDepth }, currentPage);
+    currentPage = null;
   }
 
   function buildSelector(el) {
@@ -248,18 +359,18 @@
       'click',
       function (e) {
         var target = e.target;
-        var text = (target.textContent || '').trim().slice(0, 80);
-
+        if (!target || target.nodeType !== 1) return;
         var metadata = {
-          x: e.pageX,
-          y: e.pageY,
+          x: e.clientX,
+          y: e.clientY,
+          coordinateSpace: 'viewport',
           viewportWidth: window.innerWidth,
           viewportHeight: window.innerHeight,
           tagName: target.tagName ? target.tagName.toLowerCase() : '',
           selector: buildSelector(target),
-          text: text,
         };
 
+        if (config.trackClickText) metadata.text = (target.textContent || '').trim().slice(0, 80);
         track('click', metadata);
 
         if (config.trackRageClicks) detectRageClick(e, target);
@@ -404,28 +515,28 @@
       trackPageLeave();
       flush(true);
     });
-    // some browsers fire beforeunload more reliably than pagehide
-    window.addEventListener('beforeunload', function () {
-      flush(true);
+    window.addEventListener('pageshow', function (event) {
+      if (event.persisted) trackPageView();
     });
   }
 
   function attachSpaNavigationTracking() {
     var fire = function () {
+      if (currentPage?.path === pagePath()) return;
+      trackPageLeave();
       trackPageView();
     };
     var wrap = function (type) {
       var original = history[type];
       return function () {
         var result = original.apply(this, arguments);
-        window.dispatchEvent(new Event('trail:locationchange'));
+        fire();
         return result;
       };
     };
     history.pushState = wrap('pushState');
     history.replaceState = wrap('replaceState');
     window.addEventListener('popstate', fire);
-    window.addEventListener('trail:locationchange', fire);
   }
 
   // ---------------------------------------------------------------------
@@ -439,14 +550,17 @@
         return;
       }
 
+      if (config) return;
+      if (typeof userConfig.projectId !== 'string' || !userConfig.projectId.trim() || userConfig.projectId.length > 128) return;
       config = Object.assign({}, DEFAULTS, userConfig);
+      config.queryAllowlist = Array.isArray(config.queryAllowlist)
+        ? Array.from(new Set(config.queryAllowlist.filter(function (name) { return typeof name === 'string' && name; })))
+        : [];
+      config.batchSize = Math.max(1, Math.min(200, Math.floor(Number(config.batchSize)) || DEFAULTS.batchSize));
+      config.flushInterval = Math.max(250, Number(config.flushInterval) || DEFAULTS.flushInterval);
 
       getOrCreateUserId();
-      var session = getOrCreateSessionId();
-
-      if (session.isNewSession) {
-        track('session_start', Object.assign({ referrer: document.referrer || undefined, utm: getUtmParams() }, getDeviceInfo()));
-      }
+      config.sessionIdleMinutes = Math.max(1 / 60, Number(config.sessionIdleMinutes) || DEFAULTS.sessionIdleMinutes);
 
       trackPageView();
 
@@ -470,7 +584,7 @@
     },
 
     flush: function () {
-      flush(false);
+      return flush(false);
     },
   };
 
