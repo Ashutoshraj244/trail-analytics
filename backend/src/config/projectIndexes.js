@@ -1,3 +1,8 @@
+import { InsightJob } from '../models/InsightJob.model';
+import { Project } from '../models/Project.model';
+import { OAuthAttempt } from '../models/OAuthAttempt.model';
+import { AuthSession } from '../models/AuthSession.model';
+import { Account } from '../models/Account.model';
 import { Event } from '../models/Event.model';
 import { Session } from '../models/Session.model';
 import { User } from '../models/User.model';
@@ -32,7 +37,7 @@ export async function prepareIndexes(database) {
       throw new Error('Legacy global identifiers found. Follow the documented project index migration before startup.');
     }
   }
-  for (const model of [Event, Session, User, Insight, InsightRun]) {
+  for (const model of [Event, Session, User, Insight, InsightRun, Account, AuthSession, OAuthAttempt, Project, InsightJob]) {
     await model.createIndexes();
   }
 }

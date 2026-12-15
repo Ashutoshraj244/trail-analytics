@@ -1,9 +1,11 @@
 import request from 'supertest';
 import { createApp } from '../src/app';
-import { createDashboardAccess } from '../src/middleware/dashboardAccess';
 
 const token = 'validation_fixture_token_only_1234';
-const app = createApp({ access: createDashboardAccess({ demo: token }) });
+const app = createApp({ access: { requireViewer(req, _res, next) {
+  req.dashboardProject = 'demo';
+  next();
+} } });
 
 test.each(['invalid-date', 9e15])('rejects invalid event timestamp %s', async timestamp => {
   await request(app).post('/api/events').send({

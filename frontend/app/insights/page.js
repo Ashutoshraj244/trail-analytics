@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Sparkles, Activity, Search, AlertCircle, Clock } from 'lucide-react';
 import { useProject } from '@/components/providers/ProjectProvider';
-import { useInsights, useAnalyze } from '@/hooks/useInsights';
+import { useInsights, useAnalyze, useInsightJob, jobActive } from '@/hooks/useInsights';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
@@ -20,6 +20,9 @@ export default function InsightsPage() {
     refetch
   } = useInsights(projectId);
   const analyzeMutation = useAnalyze(projectId);
+  const job = useInsightJob(projectId);
+  const active = jobActive(job.data);
+  const busy = analyzeMutation.isPending || active;
   const [errorMsg, setErrorMsg] = useState('');
   const handleRunAnalysis = () => {
     setErrorMsg('');
@@ -45,13 +48,15 @@ export default function InsightsPage() {
               <AlertCircle size={14} />
               {errorMsg}
             </div>}
-          <Button onClick={handleRunAnalysis} disabled={analyzeMutation.isPending || !projectId} className="bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm flex items-center gap-2">
-            {analyzeMutation.isPending ? <Clock size={16} className="animate-spin" /> : <Sparkles size={16} />}
-            {analyzeMutation.isPending ? 'Agent is thinking...' : 'Run Analysis'}
+          <Button onClick={handleRunAnalysis} disabled={busy || !projectId} className="bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm flex items-center gap-2">
+            {busy ? <Clock size={16} className="animate-spin" /> : <Sparkles size={16} />}
+            {busy ? (job.data?.status === 'running' ? 'Analyzing…' : 'Queued…') : 'Run Analysis'}
           </Button>
         </div>
       </div>
 
+      {job.data?.status === 'failed' && <p role="alert" className="text-sm text-rose">{job.data.error}</p>}
+      {job.isError && <Button onClick={() => job.refetch()}>Retry loading analysis status</Button>}
       {isLoading ? <div className="space-y-4">
           <Skeleton className="h-48 w-full" />
           <Skeleton className="h-48 w-full" />

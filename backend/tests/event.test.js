@@ -6,16 +6,29 @@ var _mongodbMemoryServer = require("mongodb-memory-server");
 var _app = require("../src/app");
 function _interopRequireDefault(e) { return e && e.__esModule ? e : { default: e }; }
 let mongo;
-const { createDashboardAccess } = require('../src/middleware/dashboardAccess');
+const { Account } = require('../src/models/Account.model');
+const { AuthSession } = require('../src/models/AuthSession.model');
+const { Project } = require('../src/models/Project.model');
+const { hashToken, randomToken } = require('../src/services/auth.service');
 const projectIds = ['demo-project', 'idle-sessions', 'ordered-funnel', 'mixed-heatmaps', 'access-one', 'access-two', 'exports-test', 'exports-byte-limit', 'literal-search'];
-const tokens = Object.fromEntries(projectIds.map((projectId, i) => [projectId, 'fixture_token_' + String(i).repeat(24)]));
-const app = (0, _app.createApp)({ access: createDashboardAccess(tokens) });
-const authorized = (url, projectId = 'demo-project') =>
-  (0, _supertest.default)(app).get(url).set('Authorization', 'Bearer ' + tokens[projectId]);
+const tokens = Object.fromEntries(projectIds.map(projectId => [projectId, randomToken()]));
+const app = (0, _app.createApp)({ ingestAccess(req, _res, next) {
+  req.ingestProject = (Array.isArray(req.body) ? req.body[0] : req.body).projectId;
+  next();
+} });
+const authorized = (url, projectId = 'demo-project') => {
+  const request = (0, _supertest.default)(app).get(url).set('Cookie', 'trail_session=' + tokens[projectId]);
+  return url.includes('projectId=') ? request : request.query({ projectId });
+};
 beforeAll(async () => {
   mongo = await _mongodbMemoryServer.MongoMemoryReplSet.create({ instanceOpts: [{ args: ['--setParameter', 'enableTestCommands=1'] }] });
   await _mongoose.default.connect(mongo.getUri(), { monitorCommands: true });
   await Promise.all(Object.values(_mongoose.default.models).map(model => model.init()));
+  for (const projectId of projectIds) {
+    const owner = await Account.create({ email: projectId + '@fixture.test', name: projectId });
+    await Project.create({ _id: projectId, ownerId: owner._id, name: projectId });
+    await AuthSession.create({ _id: hashToken(tokens[projectId]), accountId: owner._id, expiresAt: new Date(Date.now() + 600_000) });
+  }
 });
 afterAll(async () => {
   await _mongoose.default.disconnect();
@@ -78,7 +91,8 @@ describe('POST /api/events', () => {
 });
 describe('GET /api/sessions', () => {
   it('requires a projectId', async () => {
-    const res = await authorized('/api/sessions');
+    const res = await (0, _supertest.default)(app).get('/api/sessions')
+      .set('Cookie', 'trail_session=' + tokens['demo-project']);
     expect(res.status).toBe(400);
   });
   it('lists sessions for a project', async () => {
@@ -253,15 +267,15 @@ it('keeps legacy heatmap points and bins corrected viewport clicks', async () =>
   ]));
 });
 
-it('requires a viewer token for private data and scopes shared session IDs and timelines', async () => {
+it('requires an account for private data and scopes shared session IDs and timelines', async () => {
   for (const projectId of ['access-one', 'access-two']) {
     await (0, _supertest.default)(app).post('/api/events')
       .send(eventFor(projectId, 'same-event-id', { pageUrl: '/' + projectId })).expect(202);
   }
   await (0, _supertest.default)(app).get('/api/analytics/overview?projectId=access-one').expect(401);
   await (0, _supertest.default)(app).get('/api/export?projectId=access-one&type=events&format=json').expect(401);
-  await authorized('/api/analytics/overview?projectId=access-two', 'access-one').expect(403);
-  await authorized('/api/insights/access-two', 'access-one').expect(403);
+  await authorized('/api/analytics/overview?projectId=access-two', 'access-one').expect(404);
+  await authorized('/api/insights/access-two', 'access-one').expect(404);
   for (const projectId of ['access-one', 'access-two']) {
     const { body } = await authorized('/api/sessions/shared-session', projectId).expect(200);
     expect(body.session.projectId).toBe(projectId);

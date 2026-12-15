@@ -1,50 +1,47 @@
 import axios from 'axios';
-import { getDashboardToken } from './dashboardAccess';
 
-const api = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api',
-  timeout: 15_000
+export const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
+const api = axios.create({ baseURL: apiUrl, timeout: 15_000, withCredentials: true });
+
+api.interceptors.response.use(undefined, error => {
+  if (error.response?.status === 401 && !error.config?.url?.startsWith('/auth/') && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('trail:session-expired'));
+  }
+  return Promise.reject(error);
 });
 
-function authorization(projectId, token = getDashboardToken(projectId)) {
-  return token ? { Authorization: 'Bearer ' + token } : {};
-}
-
-async function get(path, projectId, params) {
-  const { data } = await api.get(path, { headers: authorization(projectId), params });
-  return data;
+async function get(path, params) {
+  return (await api.get(path, { params })).data;
 }
 
 export const endpoints = {
-  verifyAccess(projectId, token) {
-    return api.get('/dashboard/access', {
-      params: { projectId }, headers: authorization(projectId, token)
-    });
+  account: async () => {
+    try { return (await get('/auth/me')).account; } catch (error) {
+      if (error.response?.status === 401) return null;
+      throw error;
+    }
   },
-  overview: (projectId, days) => get('/analytics/overview', projectId, { projectId, days }),
-  pages: async (projectId, days) => (await get('/analytics/pages', projectId, { projectId, days })).pages,
+  authOptions: () => get('/auth/options'),
+  login: async input => (await api.post('/auth/login', input)).data.account,
+  register: input => api.post('/auth/register', input),
+  logout: () => api.post('/auth/logout'),
+  google: async () => (await api.post('/auth/google')).data.url,
+  projects: async () => (await get('/projects')).projects,
+  createProject: async input => (await api.post('/projects', input)).data.project,
+  updateProject: async (id, input) => (await api.patch('/projects/' + encodeURIComponent(id), input)).data.project,
+  archiveProject: id => api.delete('/projects/' + encodeURIComponent(id)),
+  overview: (projectId, days) => get('/analytics/overview', { projectId, days }),
+  pages: async (projectId, days) => (await get('/analytics/pages', { projectId, days })).pages,
   funnel: async (projectId, steps, days) =>
-    (await get('/analytics/funnel', projectId, { projectId, steps: steps.join(','), days })).funnel,
-  retention: async projectId => (await get('/analytics/retention', projectId, { projectId })).retention,
+    (await get('/analytics/funnel', { projectId, steps: steps.join(','), days })).funnel,
+  retention: async projectId => (await get('/analytics/retention', { projectId })).retention,
   sessions: (projectId, page, limit, sort, search, device, browser) =>
-    get('/sessions', projectId, { projectId, page, limit, sort, search, device, browser }),
-  sessionDetail: (projectId, sessionId) =>
-    get('/sessions/' + encodeURIComponent(sessionId), projectId),
-  heatmap: (projectId, page) => get('/heatmap', projectId, { projectId, page }),
-  users: (projectId, page, limit, search) => get('/users', projectId, { projectId, page, limit, search }),
-  async export(projectId, type, format) {
-    return api.get('/export', {
-      headers: authorization(projectId),
-      params: { projectId, type, format },
-      responseType: 'blob'
-    });
-  },
-  insights: projectId => get('/insights/' + encodeURIComponent(projectId), projectId),
-  async analyze(projectId) {
-    const { data } = await api.post('/insights/analyze', { projectId }, {
-      headers: authorization(projectId),
-      timeout: 120_000
-    });
-    return data;
-  }
+    get('/sessions', { projectId, page, limit, sort, search, device, browser }),
+  sessionDetail: (projectId, sessionId) => get('/sessions/' + encodeURIComponent(sessionId), { projectId }),
+  heatmap: (projectId, page) => get('/heatmap', { projectId, page }),
+  users: (projectId, page, limit, search) => get('/users', { projectId, page, limit, search }),
+  export: (projectId, type, format) => api.get('/export', { params: { projectId, type, format }, responseType: 'blob' }),
+  insights: projectId => get('/insights/' + encodeURIComponent(projectId), { projectId }),
+  insightJob: async projectId => (await get('/insights/jobs', { projectId })).job,
+  analyze: async projectId => (await api.post('/insights/analyze', { projectId })).data.job
 };

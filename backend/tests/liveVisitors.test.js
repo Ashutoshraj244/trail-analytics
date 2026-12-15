@@ -2,7 +2,6 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { Server } from 'socket.io';
 import { io as connect } from 'socket.io-client';
-import { createDashboardAccess } from '../src/middleware/dashboardAccess';
 import { registerLiveVisitors, broadcastNewEvent } from '../src/sockets/liveVisitors';
 import { setIO } from '../src/sockets/io';
 
@@ -11,7 +10,7 @@ test('authenticates a live socket and joins only its authenticated project room'
   const io = new Server(http);
   const alpha = 'alpha_fixture_token_01234567890123';
   const beta = 'beta_fixture_token_012345678901234';
-  const stop = registerLiveVisitors(io, createDashboardAccess({ alpha, beta }));
+  const stop = registerLiveVisitors(io, { authenticate: token => ({ [alpha]: 'alpha', [beta]: 'beta' })[token] });
   http.listen(0, '127.0.0.1');
   await once(http, 'listening');
   const url = 'http://127.0.0.1:' + http.address().port;
@@ -22,7 +21,7 @@ test('authenticates a live socket and joins only its authenticated project room'
   try {
     const unauthorized = new Promise(resolve => anonymous.once('connect_error', resolve));
     anonymous.connect();
-    expect((await unauthorized).message).toBe('Dashboard token required');
+    expect((await unauthorized).message).toBe('Project access required');
 
     const connected = Promise.all([alphaClient, betaClient].map(client => once(client, 'connect')));
     alphaClient.connect();

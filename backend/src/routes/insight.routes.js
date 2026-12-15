@@ -1,14 +1,25 @@
 import { Router } from 'express';
-import { insightController } from '../controllers/insight.controller';
-import { validateBody } from '../middleware/validateRequest';
-import { projectQuerySchema } from '../validators/common.validator';
+import { insightRepository } from '../repositories/insight.repository';
+import { enqueueInsight, insightJobStatus } from '../services/insightJobs';
+import { requireDashboardOrigin } from '../middleware/accountAccess';
+import { asyncHandler } from '../utils/asyncHandler';
 import { ApiError } from '../utils/ApiError';
-const router = Router();
-router.post('/analyze', validateBody(projectQuerySchema), insightController.analyze);
-router.get('/:projectId', (req, _res, next) => {
-  if (req.params.projectId !== req.dashboardProject) {
-    return next(new ApiError(403, 'Dashboard token cannot access this project'));
-  }
-  next();
-}, insightController.getInsights);
-export default router;
+
+export function insightRoutes(limits) {
+  const router = Router();
+  router.post('/analyze', requireDashboardOrigin, limits.analysis, asyncHandler(async (req, res) => {
+    const job = await enqueueInsight(req.dashboardProject, req.account.id);
+    res.status(202).json({ job });
+  }));
+  router.get('/jobs', asyncHandler(async (req, res) => {
+    res.json({ job: await insightJobStatus(req.dashboardProject) });
+  }));
+  router.get('/jobs/:id', asyncHandler(async (req, res) => {
+    res.json({ job: await insightJobStatus(req.dashboardProject, req.params.id) });
+  }));
+  router.get('/:projectId', asyncHandler(async (req, res) => {
+    if (req.params.projectId !== req.dashboardProject) throw new ApiError(404, 'Project not found');
+    res.json(await insightRepository.getInsightsForProject(req.dashboardProject));
+  }));
+  return router;
+}

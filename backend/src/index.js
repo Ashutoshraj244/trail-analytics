@@ -1,4 +1,6 @@
 import http from 'http';
+import mongoose from 'mongoose';
+import { closeRedis } from './config/redis';
 import { Server } from 'socket.io';
 import { createApp } from './app';
 import { connectDB } from './config/db';
@@ -17,6 +19,16 @@ async function bootstrap() {
   });
   const stopLiveVisitors = registerLiveVisitors(io);
   server.once('close', stopLiveVisitors);
+  let stopping = false;
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
+    if (stopping) return;
+    stopping = true;
+    stopLiveVisitors();
+    io.close(async () => {
+      closeRedis();
+      await mongoose.disconnect();
+    });
+  });
   server.listen(env.port, () => {
     logger.info(`Trail API listening on http://localhost:${env.port}`);
   });

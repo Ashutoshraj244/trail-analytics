@@ -63,7 +63,7 @@ The three components communicate over HTTP and Socket.IO.
 
 ## Quickstart
 
-**Upgrading an existing installation?** Back up your database and pause writers first. If you use standalone MongoDB, restore the backup into a replica set and update `MONGO_URI`. From `backend`, run `npm run migrate:project-indexes` against the database you plan to use before starting the API. Set up a token for each existing project using [Dashboard access](#dashboard-access).
+**Upgrading an existing installation?** Back up your database and pause writers first. If you use standalone MongoDB, restore the backup into a replica set and update `MONGO_URI`. From `backend`, run `npm run migrate:project-indexes` against the database you plan to use before starting the API. Follow the [project migration](#migrate-existing-projects) before sending traffic to the upgraded API.
 
 Use Node.js 22 or newer. Open one terminal for the backend, one for the frontend, and a browser tab for
 the demo page that has the tracker installed.
@@ -85,11 +85,17 @@ mongosh --eval 'rs.initiate({_id:"trail-dev",members:[{_id:0,host:"localhost:270
 
 Store the database directory outside version control. Wait until `mongosh --quiet --eval 'db.hello().isWritablePrimary'` returns `true`.
 
-### 2. Backend
+### 2. Redis and backend
+
+For local development you can share one Redis instance across the three workloads.
+
+```sh
+docker run --name trail-redis -p 127.0.0.1:6379:6379 -d redis:7.4   redis-server --appendonly yes --maxmemory-policy noeviction
+```
 
 ```bash
 cd backend
-cp .env.example .env       # set MONGO_URI and a dashboard token before starting
+cp .env.example .env       # check MONGO_URI and REDIS_URL
 npm ci
 npm run dev
 ```
@@ -106,15 +112,13 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:3000`. Follow [Dashboard access](#dashboard-access) to configure and enter a token
-for `demo-project`. The unlocked dashboard displays data after the tracker sends events.
+Open `http://localhost:3000` and create an account. Sign in and create a project under **Projects**.
 
 ### 4. Send it some data
 
-Open `tracker-sdk/example/index.html` directly in a browser (no server needed, it's a static file) with the
-backend running. Click around, scroll, let it sit for a few seconds. Then refresh the dashboard — the project ID
-in the demo page is `demo-project`, which is also the dashboard's default, so you shouldn't have to change
-anything.
+Use the tracking snippet under **Projects**. For the local demo, replace `demo-project`
+in `tracker-sdk/example/index.html` with the new project ID before opening it. If the project
+has an origin allowlist, serve the demo page over HTTP and add its origin to the list.
 
 To track a real site instead, drop this near the top of `<body>`:
 
@@ -135,7 +139,11 @@ See `tracker-sdk/README.md` for the full config reference and what each event ty
 |---|---|---|
 | `PORT` | `4000` | |
 | `MONGO_URI` | `mongodb://127.0.0.1:27017/trail-analytics` | API fallback only. Set an explicit database URI for migration. Use a replica set or compatible sharded deployment. |
-| `DASHBOARD_PROJECT_TOKENS` | `{}` | Backend-only JSON mapping of project IDs to distinct viewer tokens. Empty locks dashboard reads and Socket.IO. |
+| `REDIS_URL` | unset | Shared fallback for all Redis roles. The example uses localhost. |
+| `CACHE_REDIS_URL`, `RATE_LIMIT_REDIS_URL`, `QUEUE_REDIS_URL` | `REDIS_URL` | Independent Redis instances. The rate-limit connection is required in production. |
+| `REDIS_PREFIX` | `trail` | Use a unique namespace for each environment. |
+| `TRUST_PROXY_HOPS` | `0` | Set only when traffic always reaches Express through a fixed trusted proxy chain. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | unset | Optional Google OAuth settings on the API and its callback URL. |
 | `GEMINI_API_KEY` | unset | Optional backend-only credential. Enables sending authorized project analytics to Gemini. |
 | `NODE_ENV` | `development` | Set to `production` for a production runtime. |
 | `CLIENT_ORIGIN` | `http://localhost:3000` | comma-separated if you need more than one |
@@ -184,7 +192,7 @@ See `tracker-sdk/README.md` for the full config reference and what each event ty
   would mean standing up a headless-browser capture service; noted under future improvements.
 - **Dead click detection is a heuristic**, not a guarantee — it flags clicks on non-interactive elements where
   no DOM mutation or navigation happened within ~600ms. Good for spotting patterns, not airtight.
-- **Retention is computed from raw session timestamps at request time**, not a precomputed cohort table. Fine at
+- **Retention is computed from raw session timestamps when the cache expires**, not a precomputed cohort table. Fine at
   demo scale; at real scale you'd materialize this with a scheduled job instead of recomputing it live.
 - **Custom events** (`Analytics.track("whatever", {...})`) aren't restricted to the built-in event types — the
   validator accepts names from 1 to 64 characters and checks the event envelope. The dashboard's prebuilt charts are built around the standard
@@ -195,9 +203,6 @@ See `tracker-sdk/README.md` for the full config reference and what each event ty
 - **Event ingestion runs one transaction per request.** It attempts the project-scoped event insert first. Each new event updates its session and visitor. Replays skip those updates. Writes for a batch run sequentially. Fine for a demo's worth of traffic; for real volume I'd push events
   onto a queue (Redis Streams / Kafka / SQS) and have a worker batch-write with `bulkWrite`, so the ingestion
   endpoint stays a thin, fast write to a queue instead of doing the aggregation work inline.
-- **No Redis cache layer**, even though the original brief mentioned it as optional. The aggregation queries
-  (overview, page stats) hit Mongo directly every time. Caching the overview response for 30-60s per project
-  would cut load a lot for not much complexity.
 - **Session timelines** show tracked events. Pixel-level playback is unavailable.
 - **Geo-location lookup isn't implemented.** There's no IP → country/region resolution anywhere in the tracker
   or backend. Adding it would mean either a paid/rate-limited IP geolocation API or a local MaxMind-style
@@ -218,9 +223,85 @@ Heads up: the first run downloads a small `mongod` binary, so it needs internet 
 
 ## Dashboard access
 
-Configure a separate random token for each project in the backend's `DASHBOARD_PROJECT_TOKENS` JSON
-object. Generate a token with `node -p "require('node:crypto').randomBytes(32).toString('base64url')"`.
-Use `DASHBOARD_PROJECT_TOKENS='{"demo-project":"<generated token>"}'` in the local backend environment,
-replacing the placeholder with your token. Restart the backend after configuration and enter the token in the dashboard after selecting that project. Keep tokens in backend configuration and use
-HTTPS outside localhost. Public tracker snippets use the project ID alone. The tracker can send events
-while the dashboard is locked. An empty token mapping leaves private API routes locked.
+The dashboard and API must use the same site, such as `trail.example.com` and
+`api.example.com`, over HTTPS in production. Set `CLIENT_ORIGIN` to the exact
+dashboard origin. Use the first configured origin for the Google return link.
+Local development uses `localhost` for both apps. Ports can differ. The API sets
+a host-only, HttpOnly, SameSite=Lax cookie and requires an allowed Origin on
+cookie-authenticated writes. Neither the account cookie nor a dashboard token
+belongs in tracker code. Legacy dashboard tokens do not grant access.
+
+For Google, configure a Web OAuth client with an authorized callback such as
+`http://localhost:4000/api/auth/google/callback`. Set the three Google variables
+on the API. An exact subject match signs a Google user in. A verified Google
+email can create a new account. If that address already belongs to a password
+account, sign in with the original method. Account linking and password resets
+are outside this release.
+
+## Migrate existing projects
+
+1. Pause writers and take a verified MongoDB backup. Rehearse the migration against
+   a restored copy with a replica set. Apply `npm run migrate:project-indexes` only
+   if the older global event or session indexes are still installed.
+2. Have owners register. Verify who owns each legacy identifier and prepare a private
+   JSON manifest outside the checkout. Each row is an object like
+   `{"projectId":"legacy-site","ownerEmail":"owner@example.com","name":"Legacy site"}`.
+3. In `backend`, run `npm run migrate:projects -- /path/manifest.json` to validate
+   the whole mapping, then run it with `--apply`. New records retain the original
+   tracker ID. The operation leaves existing assignments and all analytics unchanged.
+   IDs omitted from the manifest stay inaccessible and cannot accept public events.
+4. Verify each owner can open the project. Resume tracking when the owned dashboard
+   and ingestion both work. To roll back, stop writers and redeploy the prior version
+   with its previous configuration. It ignores the new collections. Restore the
+   backup only if needed and account for any writes made after the backup.
+
+Archiving disables ingestion and all access to the project. The data remains in MongoDB.
+Settings changes increment the project's analytics cache version. For a manual reset,
+pause writes and increment `analyticsVersion` after changing the data, before reopening
+access. Bump the cache key version when calculation semantics change. Old keys expire
+without a Redis key scan.
+
+## Redis and the Insights worker
+
+Run `npm run worker` from `backend` with the same MongoDB and queue Redis
+configuration as the API. The worker needs `GEMINI_API_KEY` for live analysis. Set `INSIGHTS_ENABLED=true` on the API for deployments where only the worker holds the key.
+Test and monitor `GET /api/ready` for MongoDB and Redis connection status. An
+unavailable cache or queue appears in the response while other dashboard work can proceed.
+Run one worker to start. Admission pauses at approximately 1,000 unfinished jobs. The queue allows four starts per minute and two analyses in progress across workers. Preserve the existing project cooldown.
+
+Use persistent, backed-up queue Redis with `maxmemory-policy noeviction`. Use a
+separate size-limited cache Redis, typically with `allkeys-lru`. Give rate limit
+counters their own Redis if they must survive eviction pressure and maintain separate
+failure budgets. Logical database numbers do not isolate memory or eviction.
+
+## Architecture decisions
+
+| Area | Previous behavior and alternatives | Choice, trade-off and affected paths |
+|---|---|---|
+| Accounts | Project tokens authorized HTTP and sockets. JWT refresh rotation, Redis sessions and MongoDB sessions were considered. | Use opaque cookies and hashed MongoDB session IDs. This adds MongoDB lookups and makes expiration and revocation immediate on new requests. See the account models, auth routes and account provider. |
+| Google | No provider verification on main. Browser ID tokens and a backend authorization code exchange were considered. | The Google library handles code exchange and ID token validation. Use one-time MongoDB state, PKCE and a verified nonce. Google sub is unique, and verified email collisions require the original login. See the auth routes and OAuth attempt model. |
+| Project access | Callers supplied project IDs and used tokens. Roles and owner-only access were considered. | One owner per project. Verify ownership before queries and periodically recheck live sockets. Archive instead of deleting analytics. Keep tracker ingestion public with explicit project and optional origin checks. Origins are a browser abuse mitigation. See project routes, ingestion middleware and migration. |
+| Caching | Every analytics request ran MongoDB aggregations. Precomputed rollups and cache-aside were considered. | Cache complete responses for 45 seconds for overview, pages, event distribution and funnels, 90 seconds for heatmaps and 10 minutes for retention, with jitter. Cap values at 192 KiB and bound per-project key counts. Coalesce in-process misses. Fall back to MongoDB on cache errors. Gemini tools keep their direct queries and deadlines. See analytics controllers and `analyticsCache.js`. |
+| Rate limits | Counters were per-process. Sliding windows and token buckets would add policy complexity. | Share fixed windows using `express-rate-limit` and Redis. Count tracker events atomically in addition to request limits. Apply independent IP, account, project and login policies. Distributed write controls return 503 when rate Redis is down. Dashboard reads use local counters when required. See `rateLimiter.js`. |
+| Jobs | HTTP held the request open during Gemini analysis. Queue-only state would lose status when Redis is rebuilt. | Persist cooldown and admission in one MongoDB transaction. Reconcile durable jobs with BullMQ, use an execution lease and cap attempts, and save the result and completed status together. The dashboard polls status across reloads. A crash can cause another provider call, while result storage is idempotent. See insight jobs, worker, and Insights UI. |
+
+Cache logs include hits, misses, hit ratio, errors and cumulative Redis, MongoDB and
+request timing. Compare intervals with comparable query mixes. A cache hit can avoid
+the database work for the full response. Queue job records retain terminal state for 30 days.
+Live socket counts reconcile from MongoDB, while immediate event broadcasts remain local to
+the API instance that handled ingestion.
+
+### Integration checks
+
+`npm test` covers the tracker, analytics, account and migration regressions. Set
+`TRAIL_TEST_REDIS_URL` to a test Redis instance to exercise real distributed counters,
+cache hits and queue recovery. To run the Chromium smoke test, build the frontend with
+`NEXT_PUBLIC_API_URL=http://127.0.0.1:4100/api` and
+`NEXT_PUBLIC_SOCKET_URL=http://127.0.0.1:4100`, then run `npm run test:browser` in
+`backend`. Set `MONGOMS_SYSTEM_BINARY` if using a local MongoDB 7.0.24 executable.
+
+The integration suite verifies normalized email registration, logout and expiry,
+Google state/PKCE/nonce with a mocked exchange, project isolation, socket revocation,
+migration reruns, shared rate counters, cache fallback, and worker recovery. The
+Chromium smoke also verifies the tracker unload path, live project selection,
+dashboard login and project editing. Live Google and Gemini require deployment credentials.
