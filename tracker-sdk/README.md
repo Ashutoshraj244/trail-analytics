@@ -60,8 +60,7 @@ collection and you can query them directly.
 - **Dead click detection is a heuristic.** It flags clicks on non-interactive
   elements where nothing visibly changed in 600ms. CSS-only hover effects,
   delayed animations, or elements outside `document.body`'s mutation
-  observer scope can produce false positives/negatives. Good enough to spot
-  patterns, not a guarantee.
+  observer scope can produce false positives and missed clicks.
 - **No IE11 support.** Uses `URLSearchParams`, `fetch`, arrow-free but modern
   syntax. Evergreen browsers only.
 - **localStorage-dependent.** In private/incognito modes where storage is

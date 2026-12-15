@@ -25,8 +25,7 @@ Visualizes where users are clicking on your pages, normalized across screen size
 
 ### Funnels
 Build custom multi-step funnels (e.g. homepage → pricing → checkout) and
-visualize per-step drop-off — this is the underlying data the Agentic Insights
-engine reasons over.
+view drop-off at each step.
 
 ![Funnels](assets/screenshots/funnels.png)
 
@@ -180,35 +179,20 @@ Worker → reconcile pending MongoDB jobs → BullMQ → Gemini + analytics tool
 Dashboard → poll job status → read saved insights
 ```
 
-## Design decisions / assumptions worth knowing about
+## Tracking and analytics details
 
-- **Sessions don't use the tracker's own WebSocket connection.** The tracker stays dependency-light and only
-  ever does `fetch`/`sendBeacon` to the events endpoint. The backend queries MongoDB for recently active
-  sessions and broadcasts counts and new events over Socket.IO to dashboard clients.
-- **The heatmap renders a normalized grid, not a screenshot of the real page.** Click coordinates are captured
-  and normalized against the viewport they happened in, then bucketed so they line up across screen sizes — but
-  the "page" underneath is a placeholder, not a pixel-accurate render. Getting an actual screenshot under there
-  would mean standing up a headless-browser capture service; noted under future improvements.
-- **Dead click detection is a heuristic**, not a guarantee — it flags clicks on non-interactive elements where
-  no DOM mutation or navigation happened within ~600ms. Good for spotting patterns, not airtight.
-- **Retention is computed from raw session timestamps when the cache expires**, not a precomputed cohort table. Fine at
-  demo scale; at real scale you'd materialize this with a scheduled job instead of recomputing it live.
-- **Custom events** (`Analytics.track("whatever", {...})`) aren't restricted to the built-in event types — the
-  validator accepts names from 1 to 64 characters and checks the event envelope. The dashboard's prebuilt charts are built around the standard
-  set, but custom events still land in Mongo and you can query them directly.
+- The tracker sends events over HTTP. Socket.IO delivers live counts and new events to the dashboard.
+- Heatmaps group clicks by their position within the original viewport and display them on a grid.
+- Dead click detection flags clicks on non-interactive elements when no DOM change or navigation occurs within about 600 ms.
+- Retention uses session timestamps and refreshes when its cache expires.
+- Custom event names can be 1 to 64 characters. Trail stores them in MongoDB alongside standard events.
 
-## Known limitations & what I'd do differently at scale
+## Current limits
 
-- **Event ingestion runs one transaction per request.** It attempts the project-scoped event insert first. Each new event updates its session and visitor. Replays skip those updates. Writes for a batch run sequentially. Fine for a demo's worth of traffic; for real volume I'd push events
-  onto a queue (Redis Streams / Kafka / SQS) and have a worker batch-write with `bulkWrite`, so the ingestion
-  endpoint stays a thin, fast write to a queue instead of doing the aggregation work inline.
-- **Session timelines** show tracked events. Pixel-level playback is unavailable.
-- **Geo-location lookup isn't implemented.** There's no IP → country/region resolution anywhere in the tracker
-  or backend. Adding it would mean either a paid/rate-limited IP geolocation API or a local MaxMind-style
-  database — didn't want to bake in a dependency on a third-party service for a self-hosted tool without
-  flagging it first.
-- **Heatmaps are click-only.** Scroll depth is tracked and stored (`scroll_depth` events), but there's no scroll
-  heatmap view aggregating it visually yet — the data's there, the chart isn't.
+- Each ingestion request uses one MongoDB transaction. New events update their session and visitor records in sequence. Duplicate events skip those updates.
+- The session timeline shows recorded events. It does not play back video or reconstruct the page.
+- The tracker does not look up a visitor's location from their IP address.
+- Trail stores scroll depth events. The heatmap displays clicks.
 
 ## Testing
 
