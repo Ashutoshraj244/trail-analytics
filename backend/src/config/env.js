@@ -9,6 +9,7 @@ function required(name, fallback) {
 }
 export const env = {
   port: Number(process.env.PORT ?? 4000),
+  dashboardDemoToken: process.env.DASHBOARD_DEMO_TOKEN || null,
   dashboardProjectTokens: process.env.DASHBOARD_PROJECT_TOKENS ?? '{}',
   nodeEnv: process.env.NODE_ENV ?? 'development',
   mongoUri: required('MONGO_URI', 'mongodb://127.0.0.1:27017/trail-analytics'),

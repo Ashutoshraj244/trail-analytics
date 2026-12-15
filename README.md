@@ -224,3 +224,24 @@ Use `DASHBOARD_PROJECT_TOKENS='{"demo-project":"<generated token>"}'` in the loc
 replacing the placeholder with your token. Restart the backend after configuration and enter the token in the dashboard after selecting that project. Keep tokens in backend configuration and use
 HTTPS outside localhost. Public tracker snippets use the project ID alone. The tracker can send events
 while the dashboard is locked. An empty token mapping leaves private API routes locked.
+
+## Dashboard sign-in
+
+Set `NEXTAUTH_URL` to the dashboard's URL and generate `NEXTAUTH_SECRET` with
+`openssl rand -base64 32`. Set `AUTH_MONGO_URI` to the MongoDB database for dashboard
+accounts. Visitors can create an account with an email and password. They still need the
+selected project's token to access its analytics.
+
+To enable Google sign-in, create a Web application OAuth client in Google Cloud.
+Add `http://localhost:3000/api/auth/callback/google` as an authorized redirect URI for local
+development. Use the deployed dashboard URL with the same path for production. Set
+`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the frontend environment and restart it.
+
+### Demo mode
+
+Set `DASHBOARD_DEMO_TOKEN` in the backend to a separate random token. Leave
+`demo-project` out of `DASHBOARD_PROJECT_TOKENS` when public demo mode is enabled. Use
+`demo-project` only for data you are comfortable sharing publicly. After signing in,
+choose **Enter demo mode** on that project's token form to fill the token, then select
+**Unlock dashboard**. Visitors can browse demo analytics. Generating new Gemini insights
+requires a private project's token.

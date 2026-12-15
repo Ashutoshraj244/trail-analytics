@@ -3,14 +3,21 @@ import { env } from '../config/env';
 import { projectIdSchema } from '../validators/common.validator';
 import { ApiError } from '../utils/ApiError';
 
+const demoProject = 'demo-project';
 const tokenPattern = /^[A-Za-z0-9_-]{32,128}$/;
 const digest = token => createHash('sha256').update(token).digest();
 
-export function createDashboardAccess(projectTokens) {
+export function createDashboardAccess(projectTokens, demoToken = null) {
   if (!projectTokens || typeof projectTokens !== 'object' || Array.isArray(projectTokens)) {
     throw new Error('DASHBOARD_PROJECT_TOKENS must be a JSON object');
   }
   const entries = Object.entries(projectTokens);
+  if (demoToken !== null) {
+    if (Object.hasOwn(projectTokens, demoProject)) {
+      throw new Error('Remove the private demo-project mapping before enabling public demo mode');
+    }
+    entries.push([demoProject, demoToken]);
+  }
   const values = new Set();
   for (const [projectId, token] of entries) {
     if (!projectIdSchema.safeParse(projectId).success || typeof token !== 'string' ||
@@ -44,11 +51,14 @@ export function createDashboardAccess(projectTokens) {
         return next(new ApiError(403, 'Dashboard token cannot access this project'));
       }
     }
+    if (demoToken && projectId === demoProject && !['GET', 'HEAD'].includes(req.method)) {
+      return next(new ApiError(403, 'Demo mode is read-only'));
+    }
     req.dashboardProject = projectId;
     next();
   }
 
-  return { authenticate, requireViewer };
+  return { authenticate, requireViewer, demoToken };
 }
 
 function configuredProjectTokens() {
@@ -59,4 +69,4 @@ function configuredProjectTokens() {
   }
 }
 
-export const dashboardAccess = createDashboardAccess(configuredProjectTokens());
+export const dashboardAccess = createDashboardAccess(configuredProjectTokens(), env.dashboardDemoToken);

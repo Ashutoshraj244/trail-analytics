@@ -55,3 +55,16 @@ test.each([{ browser: { family: 'Firefox' } }, { utm: { source: ['invalid'] } }]
     ]).expect(400);
   }
 );
+
+test('publishes only the demo token and restricts it to read-only demo access', async () => {
+  const demoToken = 'public_demo_fixture_token_only_1234';
+  const demo = createApp({ access: createDashboardAccess({ private: token }, demoToken) });
+  const bearer = 'Bearer ' + demoToken;
+
+  await request(app).get('/api/dashboard/demo').expect(404);
+  await request(demo).get('/api/dashboard/demo').expect('Cache-Control', 'no-store').expect(200, { token: demoToken });
+  await request(demo).get('/api/dashboard/access?projectId=demo-project').set('Authorization', bearer).expect(200);
+  await request(demo).get('/api/dashboard/access?projectId=private').set('Authorization', bearer).expect(403);
+  await request(demo).post('/api/insights/analyze').set('Authorization', bearer).send({ projectId: 'demo-project' }).expect(403);
+  expect(() => createDashboardAccess({ 'demo-project': token }, demoToken)).toThrow();
+});

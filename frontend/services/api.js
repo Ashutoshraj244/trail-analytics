@@ -16,6 +16,10 @@ async function get(path, projectId, params) {
 }
 
 export const endpoints = {
+  async demoToken() {
+    const { data } = await api.get('/dashboard/demo');
+    return data.token;
+  },
   verifyAccess(projectId, token) {
     return api.get('/dashboard/access', {
       params: { projectId }, headers: authorization(projectId, token)

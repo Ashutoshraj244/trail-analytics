@@ -38,13 +38,19 @@ async function seed(projectId, path) {
 }
 
 async function main() {
-  nextApp = require(resolve(frontend, 'node_modules/next'))({ dir: frontend, dev: false });
-  await nextApp.prepare();
-  dashboardServer = createServer(nextApp.getRequestHandler());
+  dashboardServer = createServer();
   dashboardServer.listen(0, '127.0.0.1');
   await once(dashboardServer, 'listening');
   dashboard = 'http://127.0.0.1:' + dashboardServer.address().port;
   mongodb = await MongoMemoryReplSet.create();
+  process.env.AUTH_MONGO_URI = mongodb.getUri();
+  process.env.NEXTAUTH_URL = dashboard;
+  process.env.NEXTAUTH_SECRET = randomBytes(32).toString('base64url');
+  process.env.GOOGLE_CLIENT_ID = 'browser-fixture.apps.googleusercontent.com';
+  process.env.GOOGLE_CLIENT_SECRET = 'browser-fixture-secret';
+  nextApp = require(resolve(frontend, 'node_modules/next'))({ dir: frontend, dev: false });
+  await nextApp.prepare();
+  dashboardServer.on('request', nextApp.getRequestHandler());
   process.env.MONGO_URI = mongodb.getUri();
   process.env.CLIENT_ORIGIN = dashboard;
   process.env.DASHBOARD_PROJECT_TOKENS = JSON.stringify({ 'demo-project': tokenA, 'smoke-project-b': tokenB });
@@ -74,8 +80,43 @@ async function main() {
     const origin = new URL(route.request().url()).origin;
     return origin === dashboard || origin === new URL(api).origin ? route.continue() : route.abort();
   });
-  await page.goto(dashboard);
+  await page.goto(dashboard, { waitUntil: 'domcontentloaded' });
+  const login = page.getByRole('dialog');
+  await login.waitFor();
+  assert.ok(await login.evaluate(dialog => window.getComputedStyle(dialog, '::backdrop').backdropFilter.includes('blur')));
+  await page.keyboard.press('Escape');
+  assert.equal(await login.isVisible(), true);
+  await page.getByRole('button', { name: 'Continue with Google' }).waitFor();
+  const providers = await (await page.request.get(dashboard + '/api/auth/providers')).json();
+  assert.equal(providers.google.callbackUrl, dashboard + '/api/auth/callback/google');
+
+  const email = 'browser@example.test';
+  const password = randomBytes(18).toString('base64url');
+  await login.getByRole('button', { name: 'Create an account' }).click();
+  await login.getByLabel('Email').fill(email);
+  await login.getByLabel('Password', { exact: true }).fill(password);
+  await login.getByRole('button', { name: 'Create account', exact: true }).click();
+  await login.waitFor({ state: 'hidden' });
+  await page.reload();
   await page.getByRole('heading', { name: 'Unlock demo-project' }).waitFor();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await login.waitFor();
+  await login.getByLabel('Email').fill(email);
+  await login.getByLabel('Password', { exact: true }).fill('incorrect-password');
+  await login.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await login.getByRole('alert').waitFor();
+  await login.getByLabel('Password', { exact: true }).fill(password);
+  await login.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('heading', { name: 'Unlock demo-project' }).waitFor();
+  console.log('Account registration, session reload, sign-out, and password sign-in passed');
+
+  await page.route('**/api/dashboard/demo', route => route.fulfill({
+    json: { token: tokenA },
+    headers: { 'access-control-allow-origin': dashboard }
+  }));
+  await page.getByRole('button', { name: 'Enter demo mode' }).click();
+  await page.waitForFunction(expected => window.document.querySelector('input[name=token]')?.value === expected, tokenA);
+  await page.unroute('**/api/dashboard/demo');
   await page.getByLabel('Dashboard token').fill(tokenB);
   await page.getByRole('button', { name: 'Unlock dashboard' }).click();
   await page.getByRole('alert').getByText('This token could not unlock the selected project.').waitFor();
@@ -182,6 +223,8 @@ main().catch(error => { console.error(error); process.exitCode = 1; }).finally(a
   stopLive?.();
   if (sockets) await sockets.close();
   await mongoose.disconnect();
+  const authClient = await globalThis.trailAuthMongo;
+  await authClient?.close();
   await mongodb?.stop();
   if (dashboardServer?.listening) await new Promise(done => dashboardServer.close(done));
   await nextApp?.close();
