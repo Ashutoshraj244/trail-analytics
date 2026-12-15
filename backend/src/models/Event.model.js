@@ -6,8 +6,7 @@ import { Schema, model } from 'mongoose';
 const EventSchema = new Schema({
   eventId: {
     type: String,
-    required: true,
-    unique: true
+    required: true
   },
   projectId: {
     type: String,
@@ -46,6 +45,7 @@ const EventSchema = new Schema({
 }, {
   timestamps: true
 });
+EventSchema.index({ projectId: 1, eventId: 1 }, { unique: true });
 EventSchema.index({
   projectId: 1,
   timestamp: -1
@@ -56,7 +56,9 @@ EventSchema.index({
   eventType: 1
 });
 EventSchema.index({
+  projectId: 1,
   sessionId: 1,
-  timestamp: 1
+  timestamp: 1,
+  eventId: 1
 });
 export const Event = model('Event', EventSchema);

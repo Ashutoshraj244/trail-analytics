@@ -4,11 +4,11 @@ import { FileText, Download } from 'lucide-react';
 import { useProject } from '@/components/providers/ProjectProvider';
 import { usePages } from '@/hooks/usePages';
 import { Card } from '@/components/ui/Card';
-import { Button } from '@/components/ui/Button';
+import { QueryError } from '@/components/ui/QueryError';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { formatDuration, formatNumber } from '@/lib/utils';
-import { endpoints } from '@/services/api';
+import { ExportButton } from '@/components/dashboard/ExportButton';
 export default function PageAnalyticsPage() {
   const {
     projectId,
@@ -16,19 +16,17 @@ export default function PageAnalyticsPage() {
   } = useProject();
   const {
     data: pages,
-    isLoading
+    isLoading, isError, refetch
   } = usePages(projectId, days);
   return <div className="space-y-4">
       <div className="flex justify-end">
-        <a href={endpoints.exportUrl(projectId, 'events', 'csv')} target="_blank" rel="noreferrer">
-          <Button variant="outline" size="md">
+        <ExportButton projectId={projectId} type="events" format="csv">
             <Download size={14} /> Export raw events
-          </Button>
-        </a>
+          </ExportButton>
       </div>
 
       <Card className="overflow-hidden">
-        {isLoading ? <div className="space-y-2 p-5">
+        {isError ? <QueryError title="Could not load page analytics" retry={refetch} /> : isLoading ? <div className="space-y-2 p-5">
             {Array.from({
           length: 6
         }).map((_, i) => <Skeleton key={i} className="h-10" />)}

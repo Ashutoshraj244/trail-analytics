@@ -21,7 +21,7 @@ export const listSessions = asyncHandler(async (req, res) => {
   });
 });
 export const getSession = asyncHandler(async (req, res) => {
-  const result = await sessionService.getDetail(req.params.id);
+  const result = await sessionService.getDetail(req.dashboardProject, req.params.id);
   res.json({
     success: true,
     ...result
