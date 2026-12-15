@@ -5,6 +5,7 @@ import { logRedisError, redisConnection } from '../config/redis';
 import { ApiError } from '../utils/ApiError';
 import { asyncHandler } from '../utils/asyncHandler';
 import { hashToken } from '../services/auth.service';
+import { emailSchema } from '../validators/account.validator';
 
 const weightedCounter = `
   local count = redis.call('INCRBY', KEYS[1], ARGV[1])
@@ -107,8 +108,13 @@ export function createRateLimiters({ windowMs, max, useRedis = true }) {
     login: limiter('login-ip', 40, { duration: 10 * 60_000 }),
     loginAccount: limiter('login-account', 80, {
       duration: 10 * 60_000,
-      skip: req => typeof req.body?.email !== 'string' || req.body.email.length > 254,
-      keyGenerator: req => hashToken(req.body.email.trim().toLowerCase())
+      skip(req) {
+        const email = emailSchema.safeParse(req.body?.email);
+        if (!email.success) return true;
+        req.loginRateKey = hashToken(email.data);
+        return false;
+      },
+      keyGenerator: req => req.loginRateKey
     }),
     register: limiter('register-ip', 15, { duration: 10 * 60_000 }),
     google: limiter('google-start', 25, { duration: 10 * 60_000 }),

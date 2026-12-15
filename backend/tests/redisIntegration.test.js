@@ -56,6 +56,28 @@ const redisUrl = process.env.TRAIL_TEST_REDIS_URL;
     await request(first).get('/api/health').expect(429);
   });
 
+  test('counts login attempts against the normalized email', async () => {
+    const email = 'student@example.com';
+    const api = request(createApp());
+    for (const input of [email, email.toUpperCase().padEnd(255)]) {
+      await api.post('/api/auth/login').set('Origin', 'http://localhost:3000')
+        .send({ email: input, password: '' }).expect(401);
+    }
+    const key = redisConfig.prefix + ':rate:login-account:' + hashToken(email);
+    expect(await redisConnection('rate').get(key)).toBe('2');
+  });
+
+  test('replaces a malformed cached response with the fresh calculation', async () => {
+    const params = [1, 7];
+    const key = redisConfig.prefix + ':v1:analytics:{' + hashToken('repair') + '}:pages:' + hashToken(JSON.stringify(params));
+    await redisConnection('cache').set(key, JSON.stringify({ version: 1, result: { success: true, pages: [{}] } }));
+    const result = { success: true, pages: [] };
+    const calculate = jest.fn(async () => result);
+    expect(await cacheAnalytics('repair', 'pages', params, calculate)).toEqual(result);
+    expect(await cacheAnalytics('repair', 'pages', params, calculate)).toEqual(result);
+    expect(calculate).toHaveBeenCalledTimes(1);
+  });
+
   test('avoids MongoDB aggregations for warm HTTP overview responses', async () => {
     const account = await Account.create({ email: 'cache@fixture.test', name: 'Cache' });
     await Project.create({ _id: 'cache-project', ownerId: account._id, name: 'Cache' });
@@ -80,9 +102,10 @@ const redisUrl = process.env.TRAIL_TEST_REDIS_URL;
   });
 
   test('caches repeated queries, distinguishes ordered funnels and falls back on Redis loss', async () => {
-    const calculate = jest.fn(async () => ({ success: true, count: 2 }));
-    expect(await cacheAnalytics('one', 'funnel', [7, ['/a', '/b']], calculate)).toEqual({ success: true, count: 2 });
-    expect(await cacheAnalytics('one', 'funnel', [7, ['/a', '/b']], calculate)).toEqual({ success: true, count: 2 });
+    const result = { success: true, funnel: [{ step: '/a', sessions: 2, conversionFromStart: 100, dropOffFromPrevious: 0 }] };
+    const calculate = jest.fn(async () => result);
+    expect(await cacheAnalytics('one', 'funnel', [7, ['/a', '/b']], calculate)).toEqual(result);
+    expect(await cacheAnalytics('one', 'funnel', [7, ['/a', '/b']], calculate)).toEqual(result);
     expect(calculate).toHaveBeenCalledTimes(1);
     await cacheAnalytics('one', 'funnel', [7, ['/b', '/a']], calculate);
     await cacheAnalytics('two', 'funnel', [7, ['/a', '/b']], calculate);

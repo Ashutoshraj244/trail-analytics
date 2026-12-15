@@ -11,8 +11,8 @@ import {
 } from '../services/auth.service';
 import { asyncHandler } from '../utils/asyncHandler';
 import { ApiError } from '../utils/ApiError';
+import { emailSchema } from '../validators/account.validator';
 
-export const emailSchema = z.string().trim().toLowerCase().max(254).email();
 const credentials = z.object({
   email: emailSchema,
   password: z.string().min(12).max(72).refine(value => Buffer.byteLength(value) <= 72)

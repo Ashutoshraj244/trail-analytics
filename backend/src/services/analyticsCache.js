@@ -3,6 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { redisConfig } from '../config/env';
 import { logRedisError, redisConnection } from '../config/redis';
 import { logger } from '../utils/logger';
+import { cachedResponses } from '../validators/analyticsCache.validator';
 
 const policies = {
   overview: [45, 90], pages: [45, 90], events: [45, 90], retention: [600, 1],
@@ -70,8 +71,10 @@ export async function cacheAnalytics(projectId, type, parameters, calculate) {
       const cached = await client.get(key);
       if (!cached || Buffer.byteLength(cached) > maxBytes) return null;
       const value = JSON.parse(cached);
-      if (value?.version !== 1 || value.result?.success !== true) throw new Error('Invalid analytics cache entry');
-      return value.result;
+      if (value?.version !== 1) throw new Error('Invalid analytics cache version');
+      const parsed = cachedResponses[type].safeParse(value.result);
+      if (!parsed.success) throw new Error('Invalid analytics cache response');
+      return parsed.data;
     });
     if (hit) {
       stats.hits++;
@@ -82,7 +85,7 @@ export async function cacheAnalytics(projectId, type, parameters, calculate) {
     const run = async () => {
       const result = await runCalculation();
       const payload = JSON.stringify({ version: 1, result });
-      if (Buffer.byteLength(payload) <= maxBytes) {
+      if (result?.success === true && Buffer.byteLength(payload) <= maxBytes) {
         await redis(() => client.eval(
           boundedSet, 2, key, base + ':entries', payload,
           Math.round(seconds * 1000 * (0.9 + Math.random() * 0.2)), limit, seconds * 1200
