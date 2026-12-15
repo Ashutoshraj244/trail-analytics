@@ -5,11 +5,13 @@ no build step, no npm install on the consumer's side, just drop it on a page.
 
 ## Usage
 
+Create a project in the Trail dashboard. Serve `tracker.js` on your website and use the public project ID from **Projects**.
+
 ```html
 <script src="tracker.js"></script>
 <script>
   Analytics.init({
-    projectId: "demo-project",
+    projectId: "your-project-id",
     apiUrl: "http://localhost:4000/api/events"
   });
 </script>
@@ -58,8 +60,7 @@ collection and you can query them directly.
 - **Dead click detection is a heuristic.** It flags clicks on non-interactive
   elements where nothing visibly changed in 600ms. CSS-only hover effects,
   delayed animations, or elements outside `document.body`'s mutation
-  observer scope can produce false positives/negatives. Good enough to spot
-  patterns, not a guarantee.
+  observer scope can produce false positives and missed clicks.
 - **No IE11 support.** Uses `URLSearchParams`, `fetch`, arrow-free but modern
   syntax. Evergreen browsers only.
 - **localStorage-dependent.** In private/incognito modes where storage is
@@ -72,8 +73,7 @@ collection and you can query them directly.
 
 ## Testing it locally
 
-Open `example/index.html` in a browser (with the backend running on
-`localhost:4000`) and click around. Open the network tab to watch events
+Replace `demo-project` in `example/index.html` with your project ID. From `tracker-sdk`, run `python3 -m http.server 8080 --bind 127.0.0.1` and open `http://localhost:8080/example/` with the backend running on `localhost:4000`. Add `http://localhost:8080` to the project’s allowed origins if you use that setting. Open the network tab to watch events
 flush, or pass `debug: true` to `init()` to log everything to the console.
 
 ### Collection defaults

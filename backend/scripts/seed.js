@@ -6,6 +6,7 @@ var _path = _interopRequireDefault(require("path"));
 var _User = require("../src/models/User.model");
 var _Session = require("../src/models/Session.model");
 var _Event = require("../src/models/Event.model");
+var _Project = require("../src/models/Project.model");
 function _interopRequireDefault(e) { return e && e.__esModule ? e : { default: e }; }
 _dotenv.default.config({
   path: _path.default.join(__dirname, '../.env')
@@ -26,7 +27,16 @@ const generateDummyData = async () => {
   await _mongoose.default.connect(process.env.MONGO_URI);
   console.log('Connected to DB');
 
-  // Clear existing
+  const configured = await _Project.Project.exists({ _id: PROJECT_ID, archivedAt: null });
+  if (!configured) throw new Error('The demo project must be assigned before seeding');
+  const existing = await Promise.all([_User.User, _Session.Session, _Event.Event].map(model =>
+    model.exists({ projectId: PROJECT_ID })
+  ));
+  if (existing.some(Boolean) && !process.argv.includes('--replace-demo')) {
+    throw new Error('Demo analytics already exist. Use --replace-demo only for disposable data.');
+  }
+
+  // Replace only the explicitly selected demo data.
   await _User.User.deleteMany({
     projectId: PROJECT_ID
   });
@@ -122,7 +132,12 @@ const generateDummyData = async () => {
   console.log('Inserted Sessions');
   await _Event.Event.insertMany(events);
   console.log('Inserted Events');
+  await _Project.Project.updateOne({ _id: PROJECT_ID }, { $inc: { analyticsVersion: 1 } });
   await _mongoose.default.disconnect();
   console.log('Done');
 };
-generateDummyData().catch(console.error);
+generateDummyData().catch(async error => {
+  console.error(error.message);
+  await _mongoose.default.disconnect();
+  process.exitCode = 1;
+});

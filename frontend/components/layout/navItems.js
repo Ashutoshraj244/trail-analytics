@@ -1,4 +1,4 @@
-import { Gauge, ListTree, Flame, GitBranch, Users, FileText, Radio, Sparkles } from 'lucide-react';
+import { Gauge, ListTree, Flame, GitBranch, Users, FileText, Radio, Sparkles, Settings } from 'lucide-react';
 export const NAV = [{
   href: '/',
   label: 'Overview',
@@ -31,7 +31,7 @@ export const NAV = [{
   href: '/insights',
   label: 'Insights',
   icon: Sparkles
-}];
+}, { href: '/projects', label: 'Projects', icon: Settings }];
 export function isActiveRoute(pathname, href) {
   return href === '/' ? pathname === '/' : pathname.startsWith(href);
 }

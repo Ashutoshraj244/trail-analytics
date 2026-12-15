@@ -5,6 +5,7 @@ const InsightSchema = new Schema({
     required: true,
     index: true
   },
+  jobId: { type: Schema.Types.ObjectId, unique: true, sparse: true },
   finding: {
     type: String,
     required: true

@@ -1,5 +1,8 @@
 'use client';
 
+import { useQuery } from '@tanstack/react-query';
+import { useAccount } from './AccountProvider';
+import { endpoints } from '@/services/api';
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 const ProjectContext = createContext(null);
 const STORAGE_KEY_PROJECT = 'trail_dashboard_project';
@@ -23,7 +26,11 @@ function storePreference(key, value) {
 export function ProjectProvider({
   children
 }) {
-  const [projectId, setProjectIdState] = useState('demo-project');
+  const { account } = useAccount();
+  const [selected, setProjectIdState] = useState(null);
+  const projectQuery = useQuery({ queryKey: ['projects', account?.id], queryFn: endpoints.projects, enabled: Boolean(account) });
+  const projects = projectQuery.data;
+  const projectId = projects?.find(project => project.id === selected)?.id ?? projects?.[0]?.id ?? null;
   const [days, setDaysState] = useState(7);
   useEffect(() => {
     const storedProject = loadPreference(STORAGE_KEY_PROJECT);
@@ -41,11 +48,11 @@ export function ProjectProvider({
     storePreference(STORAGE_KEY_DAYS, String(d));
   };
   const value = useMemo(() => ({
-    projectId,
+    projectId, projects, projectQuery,
     setProjectId,
     days,
     setDays
-  }), [projectId, days]);
+  }), [projectId, days, projects, projectQuery]);
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;
 }
 export function useProject() {

@@ -13,8 +13,8 @@ const { chromium } = require('playwright-core');
 const { MongoMemoryReplSet } = require('mongodb-memory-server');
 const mongoose = require('mongoose');
 const { Server } = require('socket.io');
-const tokenA = randomBytes(32).toString('base64url');
-const tokenB = randomBytes(32).toString('base64url');
+const password = randomBytes(20).toString('base64url');
+const email = 'smoke@example.test';
 const frontend = resolve(repo, 'frontend');
 let dashboard, dashboardServer, nextApp;
 const api = 'http://127.0.0.1:4100/api';
@@ -46,13 +46,21 @@ async function main() {
   dashboard = 'http://127.0.0.1:' + dashboardServer.address().port;
   mongodb = await MongoMemoryReplSet.create();
   process.env.MONGO_URI = mongodb.getUri();
+  process.env.NODE_ENV = 'development'; // The isolated API uses HTTP loopback.
   process.env.CLIENT_ORIGIN = dashboard;
-  process.env.DASHBOARD_PROJECT_TOKENS = JSON.stringify({ 'demo-project': tokenA, 'smoke-project-b': tokenB });
-  process.env.GEMINI_API_KEY = ''; // Also prevents dotenv from loading a provider key.
+  require('../tests/isolatedServices');
   const { createApp } = require(backend + '/src/app.js');
   const { connectDB } = require(backend + '/src/config/db.js');
   const { registerLiveVisitors } = require(backend + '/src/sockets/liveVisitors.js');
   await connectDB();
+  const { register } = require(backend + '/src/services/auth.service.js');
+  const { Account } = require(backend + '/src/models/Account.model.js');
+  const { Project } = require(backend + '/src/models/Project.model.js');
+  await register({ email, name: 'Smoke test', password });
+  const owner = await Account.findOne({ email });
+  await Project.create(['demo-project', 'smoke-project-b', 'departure-fixture'].map(id => ({
+    _id: id, name: id, ownerId: owner._id
+  })));
   const server = createServer(createApp());
   sockets = new Server(server, { cors: { origin: dashboard } });
   stopLive = registerLiveVisitors(sockets, undefined, 250);
@@ -75,18 +83,18 @@ async function main() {
     return origin === dashboard || origin === new URL(api).origin ? route.continue() : route.abort();
   });
   await page.goto(dashboard);
-  await page.getByRole('heading', { name: 'Unlock demo-project' }).waitFor();
-  await page.getByLabel('Dashboard token').fill(tokenB);
-  await page.getByRole('button', { name: 'Unlock dashboard' }).click();
-  await page.getByRole('alert').getByText('This token could not unlock the selected project.').waitFor();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('heading', { name: 'Sign in to Trail' }).waitFor();
+  assert.ok(await dialog.evaluate(element => window.getComputedStyle(element, '::backdrop').backdropFilter.includes('blur')));
   await page.route('**/api/analytics/overview?**', route => route.abort());
-  await page.getByLabel('Dashboard token').fill(tokenA);
-  await page.getByRole('button', { name: 'Unlock dashboard' }).click();
+  await dialog.getByLabel('Email').fill(email);
+  await dialog.getByLabel('Password').fill(password);
+  await dialog.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByText("Couldn't load the overview").waitFor();
   await page.unroute('**/api/analytics/overview?**');
   await page.getByRole('button', { name: 'Retry' }).click();
   await page.getByText('Total sessions', { exact: true }).waitFor();
-  console.log('Dashboard unlock, wrong-project rejection, and overview passed');
+  console.log('Account sign-in and overview recovery passed');
 
   await page.getByRole('link', { name: 'Sessions', exact: true }).first().click();
   await page.getByText('chapter …', { exact: true }).waitFor();
@@ -128,21 +136,16 @@ async function main() {
   }, api + '/events');
   await page.getByText('browser smoke', { exact: true }).waitFor();
 
-  await page.getByRole('button', { name: 'demo-project', exact: true }).click();
-  await page.getByPlaceholder('e.g. demo-project').fill('smoke-project-b');
-  await page.getByRole('button', { name: 'Switch project' }).click();
-  await page.getByRole('heading', { name: 'Unlock smoke-project-b' }).waitFor();
-  await page.getByLabel('Dashboard token').fill(tokenB);
-  await page.getByRole('button', { name: 'Unlock dashboard' }).click();
+  await page.getByRole('combobox', { name: 'Select project' }).selectOption('smoke-project-b');
   await page.getByText('Live — connected').waitFor();
   await page.getByText('Waiting for activity').waitFor();
   assert.equal(await page.getByText('browser smoke', { exact: true }).count(), 0);
   console.log('Real tracker ingestion, live feed, and project switch isolation passed');
 
-  await page.route('**/api/insights/smoke-project-b', route => route.abort());
+  await page.route('**/api/insights?projectId=smoke-project-b**', route => route.abort());
   await page.getByRole('link', { name: 'Insights', exact: true }).first().click();
   await page.getByText('Could not load insights', { exact: true }).waitFor();
-  await page.unroute('**/api/insights/smoke-project-b');
+  await page.unroute('**/api/insights?projectId=smoke-project-b**');
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await page.getByText('No insights yet', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Run Analysis', exact: true }).click();
@@ -173,6 +176,24 @@ async function main() {
   assert.equal(await events.countDocuments({ projectId: 'departure-fixture', eventType: 'session_start' }), 1);
   assert.deepEqual((await events.distinct('eventType', match)).sort(), ['last_action', 'page_leave']);
   console.log('Cross-origin unload stored the final action and page leave');
+  await page.getByRole('link', { name: 'Projects', exact: true }).first().click();
+  await page.getByRole('button', { name: 'New project' }).click();
+  await page.getByLabel('Project name').fill('Browser project');
+  await page.getByLabel('Website URL').fill('https://example.test');
+  await page.getByRole('button', { name: 'Create project' }).click();
+  const snippet = page.getByRole('textbox', { name: 'Tracking snippet' });
+  await snippet.waitFor();
+  assert.match(await snippet.inputValue(), /"projectId":"[A-Za-z0-9_-]{43}"/);
+  await page.getByLabel('Project name').fill('Updated browser project');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await page.getByRole('status').getByText('Project saved.').waitFor();
+  await page.getByRole('button', { name: 'Archive project', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm archive' }).click();
+  await page.waitForFunction(() => !Array.from(window.document.querySelectorAll('option'))
+    .some(option => option.textContent === 'Updated browser project'));
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await dialog.getByRole('heading', { name: 'Sign in to Trail' }).waitFor();
+  console.log('Project creation, snippet, settings, archive, and sign-out passed');
   assert.deepEqual(appErrors, []);
   console.log('Query failure recovery and disabled-provider message passed');
 }
