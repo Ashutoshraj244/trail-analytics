@@ -72,6 +72,22 @@ test('isolates owned analytics, exports, project edits, job polling and public i
   expect(await Event.countDocuments({ projectId: id })).toBe(1);
 });
 
+test('returns a validation error for malformed project URLs', async () => {
+  for (const field of [{ websiteUrl: 'https://' }, { allowedOrigins: ['http://'] }]) {
+    await owner.post('/api/projects').set('Origin', origin)
+      .send({ name: 'Invalid URL', ...field }).expect(400);
+  }
+});
+
+test('keeps insight history separate from job status for a legacy project named jobs', async () => {
+  const { Project } = require('../src/models/Project.model');
+  const account = await Account.findOne({ email: 'owner@example.test' });
+  await Project.create({ _id: 'jobs', ownerId: account._id, name: 'Legacy jobs site' });
+  await owner.get('/api/insights').query({ projectId: 'jobs' }).expect(200, []);
+  await owner.get('/api/insights/jobs').query({ projectId: 'jobs' }).expect(200, { job: null });
+  await stranger.get('/api/insights').query({ projectId: 'jobs' }).expect(404);
+});
+
 test('links returning Google subjects and refuses an email collision with a password account', async () => {
   const google = { sub: 'stable-subject', email: 'google@example.test', name: 'Google' };
   const first = await googleAccount(google);
@@ -184,6 +200,8 @@ test('runs the legacy assignment in dry-run and apply modes without changing eve
     await writeFile(file, JSON.stringify([{ projectId: 'legacy-site', ownerEmail: 'owner@example.test', name: 'Legacy' }]));
     const run = (...args) => promisify(execFile)('./node_modules/.bin/tsx', ['scripts/migrateProjects.js', file, ...args],
       { env: { ...process.env, MONGO_URI: mongo.getUri() } });
+    await expect(promisify(execFile)('./node_modules/.bin/tsx', ['scripts/migrateProjects.js', file],
+      { env: { ...process.env, MONGO_URI: '' } })).rejects.toMatchObject({ stderr: expect.stringContaining('Set MONGO_URI explicitly') });
     await run();
     expect(await Project.findById('legacy-site')).toBeNull();
     await run('--apply');

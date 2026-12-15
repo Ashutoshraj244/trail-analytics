@@ -6,8 +6,11 @@ import { randomToken } from '../services/auth.service';
 import { asyncHandler } from '../utils/asyncHandler';
 import { ApiError } from '../utils/ApiError';
 
-const normalizedUrl = z.string().max(2048).url().refine(value => /^https?:\/\//i.test(value) &&
-  !new URL(value).username && !new URL(value).password);
+const normalizedUrl = z.string().max(2048).refine(value => {
+  if (!/^https?:\/\//i.test(value) || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return !url.username && !url.password;
+});
 const settings = z.object({
   name: z.string().trim().min(1).max(100),
   websiteUrl: normalizedUrl.or(z.literal('')).optional(),

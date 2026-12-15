@@ -41,7 +41,7 @@ export const endpoints = {
   heatmap: (projectId, page) => get('/heatmap', { projectId, page }),
   users: (projectId, page, limit, search) => get('/users', { projectId, page, limit, search }),
   export: (projectId, type, format) => api.get('/export', { params: { projectId, type, format }, responseType: 'blob' }),
-  insights: projectId => get('/insights/' + encodeURIComponent(projectId), { projectId }),
+  insights: projectId => get('/insights', { projectId }),
   insightJob: async projectId => (await get('/insights/jobs', { projectId })).job,
   analyze: async projectId => (await api.post('/insights/analyze', { projectId })).data.job
 };

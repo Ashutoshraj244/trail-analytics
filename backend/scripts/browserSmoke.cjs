@@ -48,7 +48,7 @@ async function main() {
   process.env.MONGO_URI = mongodb.getUri();
   process.env.NODE_ENV = 'development'; // The isolated API uses HTTP loopback.
   process.env.CLIENT_ORIGIN = dashboard;
-  process.env.GEMINI_API_KEY = ''; // Also prevents dotenv from loading a provider key.
+  require('../tests/isolatedServices');
   const { createApp } = require(backend + '/src/app.js');
   const { connectDB } = require(backend + '/src/config/db.js');
   const { registerLiveVisitors } = require(backend + '/src/sockets/liveVisitors.js');
@@ -142,10 +142,10 @@ async function main() {
   assert.equal(await page.getByText('browser smoke', { exact: true }).count(), 0);
   console.log('Real tracker ingestion, live feed, and project switch isolation passed');
 
-  await page.route('**/api/insights/smoke-project-b?**', route => route.abort());
+  await page.route('**/api/insights?projectId=smoke-project-b**', route => route.abort());
   await page.getByRole('link', { name: 'Insights', exact: true }).first().click();
   await page.getByText('Could not load insights', { exact: true }).waitFor();
-  await page.unroute('**/api/insights/smoke-project-b?**');
+  await page.unroute('**/api/insights?projectId=smoke-project-b**');
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await page.getByText('No insights yet', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Run Analysis', exact: true }).click();

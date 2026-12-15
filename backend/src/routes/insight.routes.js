@@ -17,8 +17,8 @@ export function insightRoutes(limits) {
   router.get('/jobs/:id', asyncHandler(async (req, res) => {
     res.json({ job: await insightJobStatus(req.dashboardProject, req.params.id) });
   }));
-  router.get('/:projectId', asyncHandler(async (req, res) => {
-    if (req.params.projectId !== req.dashboardProject) throw new ApiError(404, 'Project not found');
+  router.get(['/', '/:projectId'], asyncHandler(async (req, res) => {
+    if (req.params.projectId !== undefined && req.params.projectId !== req.dashboardProject) throw new ApiError(404, 'Project not found');
     res.json(await insightRepository.getInsightsForProject(req.dashboardProject));
   }));
   return router;

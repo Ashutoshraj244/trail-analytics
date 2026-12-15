@@ -1,13 +1,13 @@
 # Trail
 
-A self-hosted visitor analytics platform — think a slimmed-down Hotjar/PostHog you actually own. Drop a tracking
-snippet on any site, and Trail gives you session replay-style journeys, click heatmaps, funnels, retention, and a
-live visitor feed, all backed by your own MongoDB.
+Trail is a self-hosted visitor analytics dashboard. Create an account, add a project for your website, and embed its tracking snippet. The dashboard shows visitor journeys, click heatmaps, funnels, retention, and live activity. Each account can manage multiple sites.
+
+MongoDB stores events, accounts, and analysis results. Redis caches repeated analytics queries and shares request limits across API instances. An optional BullMQ worker runs Gemini analyses in the background.
 
 ## Screenshots
 
 ### Agentic Insights
-Gemini uses project analytics to identify patterns and suggest a next step.
+Request an analysis for the selected project. The worker can query page statistics, funnels, heatmaps, and retention. The dashboard shows job progress and saves the finding, evidence, and suggested action for later.
 
 ![Agentic Insights](assets/screenshots/insights.png)
 
@@ -87,10 +87,10 @@ Store the database directory outside version control. Wait until `mongosh --quie
 
 ### 2. Redis and backend
 
-For local development you can share one Redis instance across the three workloads.
+For local development you can share one Redis instance across the three workloads. The named volume keeps its data when you replace the container.
 
 ```sh
-docker run --name trail-redis -p 127.0.0.1:6379:6379 -d redis:7.4   redis-server --appendonly yes --maxmemory-policy noeviction
+docker run --name trail-redis -p 127.0.0.1:6379:6379 -v trail-redis-data:/data -d redis:7.4 redis-server --appendonly yes --maxmemory-policy noeviction
 ```
 
 ```bash
@@ -118,18 +118,26 @@ Open `http://localhost:3000` and create an account. Sign in and create a project
 
 Use the tracking snippet under **Projects**. For the local demo, replace `demo-project`
 in `tracker-sdk/example/index.html` with the new project ID before opening it. If the project
-has an origin allowlist, serve the demo page over HTTP and add its origin to the list.
+has an origin allowlist, add `http://localhost:8080`. From the repository root, run the following command and open `http://localhost:8080/example/`.
 
-To track a real site instead, drop this near the top of `<body>`:
+```sh
+python3 -m http.server 8080 --bind 127.0.0.1 --directory tracker-sdk
+```
+
+For your own site, serve `tracker-sdk/tracker.js` at `/tracker.js` on that site and copy the snippet from **Projects**. Use your HTTPS API URL in production. A local example follows.
 
 ```html
-<script src="tracker.js"></script>
+<script src="/tracker.js"></script>
 <script>
   Analytics.init({ projectId: "your-project-id", apiUrl: "http://localhost:4000/api/events" });
 </script>
 ```
 
 See `tracker-sdk/README.md` for the full config reference and what each event type captures.
+
+### 5. Run Agentic Insights (optional)
+
+Set `GEMINI_API_KEY` in the worker environment. From a separate terminal in `backend`, run `npm run worker`. The worker and API must use the same MongoDB database, queue Redis instance, and `REDIS_PREFIX`. If the API has no Gemini key, set `INSIGHTS_ENABLED=true` there and restart it. Open **Insights** and request an analysis. You can reload the page while the job runs.
 
 ## Environment variables
 
@@ -144,6 +152,7 @@ See `tracker-sdk/README.md` for the full config reference and what each event ty
 | `REDIS_PREFIX` | `trail` | Use a unique namespace for each environment. |
 | `TRUST_PROXY_HOPS` | `0` | Set only when traffic always reaches Express through a fixed trusted proxy chain. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | unset | Optional Google OAuth settings on the API and its callback URL. |
+| `INSIGHTS_ENABLED` | unset | Set to `true` on the API to accept jobs when only the worker has a Gemini key. |
 | `GEMINI_API_KEY` | unset | Optional backend-only credential. Enables sending authorized project analytics to Gemini. |
 | `NODE_ENV` | `development` | Set to `production` for a production runtime. |
 | `CLIENT_ORIGIN` | `http://localhost:3000` | comma-separated if you need more than one |
@@ -161,24 +170,14 @@ See `tracker-sdk/README.md` for the full config reference and what each event ty
 ## Architecture
 
 ```
-  tracker.js (on your site)
-        │  batches events, flushes via fetch / sendBeacon
-        ▼
-  POST /api/events  ──────────────►  Express + Zod validation
-        │                                   │
-        │                          transaction deduplicates Event, updates Session + User;
-        │                          emits Socket.IO after commit
-        ▼                                   │
-     MongoDB                                ▼
-  (Users / Sessions / Events,        connected dashboards get
-   indexed on session/user/          live counts + event feed
-   page/timestamp/eventType)
-        │
-        ▼
-  GET /api/analytics/*, /api/sessions, /api/heatmap, /api/users, /api/export
-        │
-        ▼
-  Next.js dashboard (React Query + Socket.io for the live tab)
+Website tracker → POST /api/events → validate project and batch → MongoDB transaction
+                                                                  ↓ after commit
+                                                             Socket.IO live feed
+
+Dashboard → session cookie → account and project checks → analytics cache → MongoDB on miss
+                                                       → Insights admission → MongoDB job
+Worker → reconcile pending MongoDB jobs → BullMQ → Gemini + analytics tools → saved insight
+Dashboard → poll job status → read saved insights
 ```
 
 ## Design decisions / assumptions worth knowing about
@@ -226,7 +225,7 @@ Heads up: the first run downloads a small `mongod` binary, so it needs internet 
 The dashboard and API must use the same site, such as `trail.example.com` and
 `api.example.com`, over HTTPS in production. Set `CLIENT_ORIGIN` to the exact
 dashboard origin. Use the first configured origin for the Google return link.
-Local development uses `localhost` for both apps. Ports can differ. The API sets
+Local development uses `localhost` for both apps. Ports can differ. Dashboard sessions expire after seven days. Signing out revokes the current session in MongoDB. The API sets
 a host-only, HttpOnly, SameSite=Lax cookie and requires an allowed Origin on
 cookie-authenticated writes. Neither the account cookie nor a dashboard token
 belongs in tracker code. Legacy dashboard tokens do not grant access.
@@ -246,8 +245,7 @@ are outside this release.
 2. Have owners register. Verify who owns each legacy identifier and prepare a private
    JSON manifest outside the checkout. Each row is an object like
    `{"projectId":"legacy-site","ownerEmail":"owner@example.com","name":"Legacy site"}`.
-3. In `backend`, run `npm run migrate:projects -- /path/manifest.json` to validate
-   the whole mapping, then run it with `--apply`. New records retain the original
+3. In `backend`, set `MONGO_URI` explicitly. Run `npm run migrate:projects -- /path/manifest.json` for a read-only check of the mapping. Apply it with `npm run migrate:projects -- /path/manifest.json --apply`. New records retain the original
    tracker ID. The operation leaves existing assignments and all analytics unchanged.
    IDs omitted from the manifest stay inaccessible and cannot accept public events.
 4. Verify each owner can open the project. Resume tracking when the owned dashboard
@@ -265,9 +263,8 @@ without a Redis key scan.
 
 Run `npm run worker` from `backend` with the same MongoDB and queue Redis
 configuration as the API. The worker needs `GEMINI_API_KEY` for live analysis. Set `INSIGHTS_ENABLED=true` on the API for deployments where only the worker holds the key.
-Test and monitor `GET /api/ready` for MongoDB and Redis connection status. An
-unavailable cache or queue appears in the response while other dashboard work can proceed.
-Run one worker to start. Admission pauses at approximately 1,000 unfinished jobs. The queue allows four starts per minute and two analyses in progress across workers. Preserve the existing project cooldown.
+Use `GET /api/health` for API liveness and `GET /api/ready` for database and Redis connection status. Readiness returns 503 when MongoDB is disconnected or configured rate-limit Redis is unavailable. Cache and queue outages appear in the response body. A queued job can survive a worker outage in MongoDB. If it stays queued, check the worker process, its Redis connection, and whether its database and namespace match the API.
+Run one worker to start. Admission pauses at approximately 1,000 unfinished jobs. The queue allows four starts per minute and two analyses in progress across workers. Each project has a five-minute cooldown and can have one active job.
 
 Use persistent, backed-up queue Redis with `maxmemory-policy noeviction`. Use a
 separate size-limited cache Redis, typically with `allkeys-lru`. Give rate limit
@@ -295,7 +292,7 @@ the API instance that handled ingestion.
 
 `npm test` covers the tracker, analytics, account and migration regressions. Set
 `TRAIL_TEST_REDIS_URL` to a test Redis instance to exercise real distributed counters,
-cache hits and queue recovery. To run the Chromium smoke test, build the frontend with
+cache hits, repair of malformed cache entries, normalized login counters, and queue recovery. The tests ignore application Redis URLs and provider credentials. To run the Chromium smoke test, build the frontend with
 `NEXT_PUBLIC_API_URL=http://127.0.0.1:4100/api` and
 `NEXT_PUBLIC_SOCKET_URL=http://127.0.0.1:4100`, then run `npm run test:browser` in
 `backend`. Set `MONGOMS_SYSTEM_BINARY` if using a local MongoDB 7.0.24 executable.

@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import mongoose from 'mongoose';
 import { z } from 'zod';
-import { connectDB } from '../src/config/db';
+import 'dotenv/config';
+import { requireTransactionTopology } from '../src/config/projectIndexes';
 import { Account } from '../src/models/Account.model';
 import { Event } from '../src/models/Event.model';
 import { Insight } from '../src/models/Insight.model';
@@ -20,7 +21,9 @@ async function main() {
   if (!path || (flag && flag !== '--apply')) throw new Error('Usage: npm run migrate:projects -- manifest.json [--apply]');
   const entries = manifest.parse(JSON.parse(await readFile(path, 'utf8')));
   if (new Set(entries.map(entry => entry.projectId)).size !== entries.length) throw new Error('Repeated project in manifest');
-  await connectDB();
+  if (!process.env.MONGO_URI?.trim()) throw new Error('Set MONGO_URI explicitly to the database to migrate.');
+  await mongoose.connect(process.env.MONGO_URI, { autoIndex: false, autoCreate: false });
+  await requireTransactionTopology(mongoose.connection.db);
   const assignments = [];
   for (const { projectId, ownerEmail, name } of entries) {
     const owner = await Account.findOne({ email: ownerEmail, active: true }).select('_id').lean();
